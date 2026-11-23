@@ -2192,7 +2192,9 @@ return string.format("%d zones, %d holes, %d lint problems; %s (%d failing) -> %
   facet a player sees takes one. `level.stats()` gives `faces`, `surfaces`, `surface_cap` and
   `unlit_faces`; `ops.build()` / `ops.light()` reports carry `surfaces`, `surfaces_wanted` and
   `unlit_faces`; the build, the save and `lint` warn with the count and where. Faces nobody can see
-  (inside neighbouring rock chunks or the wall) give up their surfaces first when a level would pass the cap.
+  (inside neighbouring rock chunks or the wall) give up their surfaces first when a level would pass the cap;
+  they are saved full-bright, which draws exactly like a face without a surface, so `unlit_faces` from
+  `level.stats()`, the save log and `lint` matches the build's count.
   The kit's organic rock spends from one level-wide budget (`kit.defaults.organic_budget`, 14,000 seen
   facets; `organic_view` 5 m of full facets over the floor, `organic_far` 3x coarser above); railings,
   silos and other round detail are not in it, so thin those out when `unlit_faces` is not 0.
@@ -2201,8 +2203,11 @@ return string.format("%d zones, %d holes, %d lint problems; %s (%d failing) -> %
   (needs the RF install for the mesh bounds).
 - **`kit.dress_trace` lights only regions that ask:** a region given only textures, details or props gets no
   lights or fixtures; one given `lighting =` (a `ref.shot_lighting` result) gets key lights unless it already
-  holds lights (yours, a plan's, an earlier `kit.light_room`); `light = {...}` always adds them. Indoor key
-  lights never hang lower than 3 m (or 60 % of the room height) over the floor.
+  holds lights (yours, a plan's, an earlier `kit.light_room`); a `light = {...}` that asks for lights (a
+  `color`, `intensity` or `spacing`, or fixtures left on) always adds them. `light = {fixture = false}` on its
+  own only turns fixtures off and adds no lights; `light = false` turns the region's dresser lights and accents
+  off even when `lighting =` is given. Indoor key lights never hang lower than 3 m (or 60 % of the room height)
+  over the floor.
 - **Time limit** (`--timeout`, default 30 s) counts Lua time only; builds, bakes and hole checks do not
   count. A long Lua loop over thousands of items is the usual cause of a timeout.
 - **Instruction budget** (`--budget`, default 200,000,000 Lua instructions; MCP `run_lua`: `budget`; 0 =

@@ -127,7 +127,7 @@ local DETAIL_KEYS = { "railings", "frames", "pillars", "beams", "pipes", "machin
 
 ---@kit kit.dress_trace{trace, regions, ambient?, fog?, uv?, name?} → dressing — Themes a kit.trace build from its reference shots without moving a wall or floor: per region its textures by role (ref.match_textures picks), lights in the shot's colours (ref.shot_lighting), structural detail (pilasters, beams, pipes, deck railings, opening frames, machinery) and props (a kit.dress theme or stock clutter with counts). Detail brushes and objects only, so the level stays sealed. Returns {name, regions = {name = {textured, lights, accents, details, props, dress}}, lights, objects, brushes, warnings}.
 ---@opt trace: record — Required: the record kit.trace{...} returned (built).
----@opt regions: table — Required: {region_name = {floor?, wall?, ceiling?, trim? (textures), texture? (all roles), lighting? (a ref.shot_lighting result), light? {color?, intensity?, fixture?, spacing?, accents?} (a region gets lights and fixtures only when it gives lighting or light), theme? (kit.dress theme for props and fixtures), style? (detail style family), details? {railings, frames, pillars, beams, pipes, machinery}, props? ("theme" or {{class, count}}), density?, seed?, uv? (ppm)}}; "*" applies to every region not listed.
+---@opt regions: table — Required: {region_name = {floor?, wall?, ceiling?, trim? (textures), texture? (all roles), lighting? (a ref.shot_lighting result), light? {color?, intensity?, fixture?, spacing?, accents?} or false (a region gets lights and fixtures only when it gives lighting or a light table asking for them; light = {fixture = false} alone asks for none, light = false turns lights and accents off), theme? (kit.dress theme for props and fixtures), style? (detail style family), details? {railings, frames, pillars, beams, pipes, machinery}, props? ("theme" or {{class, count}}), density?, seed?, uv? (ppm)}}; "*" applies to every region not listed.
 ---@opt ambient: {r, g, b}|table = unchanged — The level ambient colour, or a ref.shot_lighting result (its ambient_color).
 ---@opt fog: {r, g, b}|table = unchanged — The level fog colour, or a ref.shot_lighting result (its fog_color).
 ---@opt uv: number = 64 — Texel density (pixels per metre) for level.uv_align on the retextured brushes (RED's stock 256 px per 4 m); a region's uv wins.
@@ -146,7 +146,7 @@ function kit.dress_trace(t)
     end
     check_keys(api .. ".regions." .. rname, spec, REGION_KEYS)
     if spec.details ~= nil then check_keys(api .. ".regions." .. rname .. ".details", spec.details, DETAIL_KEYS) end
-    if spec.light ~= nil then check_keys(api .. ".regions." .. rname .. ".light", spec.light, { "color", "intensity", "fixture", "spacing", "accents" }) end
+    if spec.light ~= nil and spec.light ~= false then check_keys(api .. ".regions." .. rname .. ".light", spec.light, { "color", "intensity", "fixture", "spacing", "accents" }) end
   end
   local name = t.name or (tname .. "_dress")
   local base_ppm = t.uv ~= nil and positive(api, "uv", t.uv) or 64
@@ -175,7 +175,9 @@ function kit.dress_trace(t)
         local seed = spec.seed or 1
         local style = spec.style or spec.theme or "industrial"
         local L = spec.lighting
-        local light = spec.light or {}
+        local no_lights = spec.light == false
+        if no_lights then L = nil end
+        local light = (not no_lights and spec.light) or {}
 
         -- 1. Textures by role, then mapper UVs.
         local tex = { floor = spec.floor or spec.texture, wall = spec.wall or spec.texture, ceiling = spec.ceiling or spec.texture, trim = spec.trim or spec.wall or spec.texture }
@@ -235,9 +237,13 @@ function kit.dress_trace(t)
         end
         -- Lights follow the region's lighting plan: a region given only textures (or details, or props) keeps the lights it has.
         -- A region that already holds lights (the script's own, a plan's, an earlier kit.light_room) keeps them: the
-        -- dresser's key lights would stack on top and wash the floor out. An explicit light = {...} still adds them.
+        -- dresser's key lights would stack on top and wash the floor out. An explicit light = {...} that asks for lights
+        -- (a colour, intensity or spacing, or fixtures left on) still adds them; light = {fixture = false} on its own only
+        -- turns fixtures off and asks for no lights, and light = false turns the region's dresser lights and accents off.
+        local wants_lights = L ~= nil
+          or (type(spec.light) == "table" and (light.fixture ~= false or light.color ~= nil or light.intensity ~= nil or light.spacing ~= nil))
         local held = 0
-        if spec.light == nil then
+        if spec.light == nil and wants_lights then
           -- (the lights this dressing placed in the regions before this one do not count: region boxes overlap)
           local mine = {}
           for _, l in ipairs(report.lights) do mine[l.uid] = true end
@@ -251,7 +257,7 @@ function kit.dress_trace(t)
             log.info(api .. ": '" .. rname .. "' already holds " .. held .. " light(s), so it gets no key lights (give light = {...} to add them anyway).")
           end
         end
-        if (spec.light ~= nil or L ~= nil) and held == 0 then
+        if wants_lights and held == 0 then
           for k, rec in ipairs(recs) do
             local lights = try(report, rname .. " lights", function()
               return kit.light_room{ room = rec, color = color, theme = spec.theme, fixture = light.fixture, spacing = light.spacing,

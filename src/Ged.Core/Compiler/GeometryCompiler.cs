@@ -402,6 +402,16 @@ public sealed class GeometryCompiler
             surfaceResult = new SurfaceBuilder(_options.HighResLightmaps, _options.HighResFragmentMax, _options.SurfaceCap)
                 .Build(allFaces, rooms, result, _options.GroupSurfaces, _options.LevelAmbient, enclosed);
             surfaces = surfaceResult.Surfaces;
+            // A hidden face that gave its surface up is written full-bright: RED binds no surface to a full-bright face
+            // and an unbound face draws at full brightness (see SurfaceBuilder), so it looks exactly as it would with
+            // surface −1 alone, but the saved level now tells it apart from a visible face that lost its surface to the
+            // cap, and level.stats, the save log and the linter count the same unlit faces the build reports. Only
+            // levels past the cap have hidden faces, so every level under it (every stock level) is unchanged.
+            foreach (CsgFace hiddenFace in surfaceResult.Enclosed)
+            {
+                hiddenFace.Flags |= (ushort)FaceFlags.FullBright;
+            }
+
             SurfaceBudgetState budget = SurfaceBudgetState.FromBuild(allFaces.Count, surfaceResult, _options.SurfaceCap);
             _report.SurfaceBudget = budget;
             // (A preview gives every face its own surface, so only a full build's count is the level's.)

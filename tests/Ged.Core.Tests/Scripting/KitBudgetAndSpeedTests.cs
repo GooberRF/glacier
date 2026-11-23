@@ -228,6 +228,29 @@ public sealed class KitBudgetAndSpeedTests
     }
 
     [Fact]
+    public void Past_The_Cap_The_Saved_Geometry_Counts_The_Same_Unlit_Faces_As_The_Build()
+    {
+        EditorDocument doc = NewDoc();
+        Run(doc, CapHall);
+        int wanted = BuildSealed(doc, SurfaceBuilder.MaxLevelSurfaces).Report.Surfaces;
+        foreach (int cap in new[] { wanted - 1, 4 })
+        {
+            CompiledLevel built = BuildSealed(doc, cap);
+            Assert.True(built.Report.SurfaceBudget!.EnclosedFaces > 0, "cap " + cap);
+            SurfaceBudgetState saved = SurfaceBudgetState.FromGeometry(built.Geometry, cap);
+            _out.WriteLine($"cap {cap}: build unlit {built.Report.UnlitFaces}, enclosed {built.Report.SurfaceBudget.EnclosedFaces}, saved unlit {saved.UnlitFaces}");
+            // The hidden faces that gave their surfaces up are written full-bright, so the saved level does not count them.
+            Assert.Equal(built.Report.UnlitFaces, saved.UnlitFaces);
+            int fullBrightUnbound = built.Geometry.Faces.Count(f => f.SurfaceIndex < 0 && ((FaceFlags)f.Flags & FaceFlags.FullBright) != 0);
+            Assert.Equal(built.Report.SurfaceBudget.EnclosedFaces, fullBrightUnbound);
+        }
+
+        // Under the cap no face is touched.
+        CompiledLevel roomy = BuildSealed(doc, SurfaceBuilder.MaxLevelSurfaces);
+        Assert.DoesNotContain(roomy.Geometry.Faces, f => ((FaceFlags)f.Flags & FaceFlags.FullBright) != 0);
+    }
+
+    [Fact]
     public void A_Level_At_The_Cap_Is_Reported_By_Lint_Save_And_Level_Stats()
     {
         EditorDocument doc = NewDoc();
@@ -303,6 +326,29 @@ public sealed class KitBudgetAndSpeedTests
         Assert.Equal("0", v[1]); // already holds the script's light: no stacked key lights
         Assert.True(int.Parse(v[2], CultureInfo.InvariantCulture) > 0, "c lights " + v[2]);
         Assert.Equal("0", v[3]); // none hung near the floor
+    }
+
+    [Fact]
+    public void Dress_Trace_Light_Switches_Fixture_False_Alone_And_Light_False_Add_No_Lights()
+    {
+        string got = Run(NewDoc(), """
+            local kit = ged.import("kit")
+            local tr = kit.trace{ name = "ls", seed = 2, lights = false, regions = {
+              { name = "a", kind = "room", floor = 0, height = 5, poly = {{0, 0}, {10, 0}, {10, 10}, {0, 10}} },
+              { name = "b", kind = "room", floor = 0, height = 5, poly = {{10, 0}, {20, 0}, {20, 10}, {10, 10}} },
+              { name = "c", kind = "room", floor = 0, height = 5, poly = {{20, 0}, {30, 0}, {30, 10}, {20, 10}} } },
+              openings = { { a = "a", b = "b", at = {10, 5}, width = 2 }, { a = "b", b = "c", at = {20, 5}, width = 2 } } }
+            local L = { light_color = {200, 205, 210}, accent_color = {255, 40, 20}, intensity = 1 }
+            local d = kit.dress_trace{ trace = tr, regions = {
+              a = { floor = "cem_dark_floor01.tga", light = { fixture = false } },
+              b = { lighting = L, light = false },
+              c = { light = { fixture = false, color = {200, 200, 200} } } } }
+            return string.format("%d %d %d", d.regions.a.lights, d.regions.b.lights + d.regions.b.accents, d.regions.c.lights)
+            """);
+        string[] v = got.Split(' ');
+        Assert.Equal("0", v[0]); // fixture = false alone: no lights asked for
+        Assert.Equal("0", v[1]); // light = false: neither key lights nor accents, even with a lighting plan
+        Assert.True(int.Parse(v[2], CultureInfo.InvariantCulture) > 0, "c lights " + v[2]); // a colour asks for lights, without fixtures
     }
 
     [Fact]

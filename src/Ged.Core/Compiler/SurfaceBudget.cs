@@ -49,16 +49,18 @@ public sealed record SurfaceBudgetState(int Faces, int Surfaces, int Wanted, int
     /// <summary>
     /// Measures compiled geometry as saved: at the cap, every lit-looking face (textured, not a portal, not sky,
     /// invisible, liquid or full-bright) with surface −1 went without a lightmap. Below the cap nothing is reported.
+    /// Hidden faces the build gave up on purpose are written full-bright (see GeometryCompiler), so they are not counted
+    /// and the result matches the build's own <see cref="FromBuild"/>.
     /// </summary>
-    public static SurfaceBudgetState FromGeometry(Geometry? g)
+    public static SurfaceBudgetState FromGeometry(Geometry? g, int cap = SurfaceBuilder.MaxLevelSurfaces)
     {
         if (g is null)
         {
-            return Of(0, 0, 0, Array.Empty<(int, Vec3)>());
+            return Of(0, 0, 0, Array.Empty<(int, Vec3)>()) with { Cap = cap };
         }
 
         var unlit = new List<(int, Vec3)>();
-        if (g.Surfaces.Count >= SurfaceBuilder.MaxLevelSurfaces)
+        if (g.Surfaces.Count >= cap)
         {
             const FaceFlags NoSurface = FaceFlags.ShowSky | FaceFlags.IsInvisible | FaceFlags.LiquidSurface | FaceFlags.FullBright;
             foreach (Face f in g.Faces)
@@ -72,7 +74,7 @@ public sealed record SurfaceBudgetState(int Faces, int Surfaces, int Wanted, int
             }
         }
 
-        return Of(g.Faces.Count, g.Surfaces.Count, g.Surfaces.Count + unlit.Count, unlit);
+        return Of(g.Faces.Count, g.Surfaces.Count, g.Surfaces.Count + unlit.Count, unlit) with { Cap = cap };
     }
 
     private static SurfaceBudgetState Of(int faces, int surfaces, int wanted, IEnumerable<(int Uid, Vec3 At)> unlit)
