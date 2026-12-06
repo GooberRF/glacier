@@ -67,8 +67,17 @@ internal struct DrawConstants
     /// <summary>Constant pick id used by the object/mesh pick pass.</summary>
     public uint PickId;
 
-    /// <summary>1 = sample the bound lightmap; 0 = treat lightmap as neutral (0.5).</summary>
+    /// <summary>
+    /// Draw flags: <see cref="LightmapBit"/> = sample the bound lightmap (else it reads neutral 0.5; the mesh shader reads
+    /// it as its full-bright flag); <see cref="NoFogBit"/> = skip the distance fog (world geometry: the sky room).
+    /// </summary>
     public uint HasLightmap;
+
+    /// <summary>The <see cref="HasLightmap"/> bit that binds the lightmap.</summary>
+    public const uint LightmapBit = 1u;
+
+    /// <summary>The <see cref="HasLightmap"/> bit that leaves a world draw unfogged.</summary>
+    public const uint NoFogBit = 2u;
 
     /// <summary>Diffuse-UV scroll velocity for this batch; the shader adds Scroll * time.</summary>
     public Vector2 Scroll;

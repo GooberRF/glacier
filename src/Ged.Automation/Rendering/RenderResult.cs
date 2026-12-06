@@ -70,6 +70,16 @@ public sealed class RenderResult
     /// <summary>What was framed: "level", "region", "room N", "uid N", or "camera".</summary>
     public string FramedOn { get; init; } = string.Empty;
 
+    /// <summary>Orthographic only: the margin added round <see cref="Framing"/> on each side, as a fraction of its size (0 for a region unless asked).</summary>
+    public double? Margin { get; init; }
+
+    /// <summary>
+    /// Orthographic only: the world box the whole image covers (edge to edge; the view axis holds the camera's or the
+    /// plan's height). It contains <see cref="Framing"/> plus the margin; an image whose proportions differ from the
+    /// framing's shows more along one axis.
+    /// </summary>
+    public RenderBoxDto? ImageWorld { get; init; }
+
     /// <summary>The overlay layers drawn.</summary>
     public List<string> Overlays { get; init; } = new();
 
@@ -228,6 +238,12 @@ public sealed class RenderHeightsDto
 
     /// <summary>[min, max] of the colour map (m).</summary>
     public double[] Range { get; init; } = System.Array.Empty<double>();
+
+    /// <summary>Where <see cref="Range"/> came from: "range" (fixed by the request) or "floor" (the reachable floor near the stand points).</summary>
+    public string RangeSource { get; init; } = "floor";
+
+    /// <summary>The floor read: "reachable" (the walkable floor players reach from the spawns) or "all" (a level without spawns).</summary>
+    public string Floor { get; init; } = "reachable";
 
     /// <summary>How heights map to colours.</summary>
     public string Colormap { get; init; } = string.Empty;

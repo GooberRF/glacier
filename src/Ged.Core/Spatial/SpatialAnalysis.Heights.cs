@@ -8,15 +8,16 @@ using Ged.Core.Editing.Organic;
 namespace Ged.Core.Spatial;
 
 // The heights reading behind the heights overlay of plan and top renders (glacier-cli render --overlays heights,
-// --mode heights): how the walkable floor changes height. It reads the same lattice, walk graph and flight readings as
-// the function checks (SpatialAnalysis.Flights):
+// --mode heights): how the walkable floor players can reach (PlayerFloor) changes height. It reads the same lattice, walk
+// graph and flight readings as the function checks (SpatialAnalysis.Flights), on the reached floor only:
 //   * flat floor: playable samples on level faces (slope under 1:20), neighbours within 0.1 m;
 //   * ramps and slopes: playable samples on sloped faces (1:20 to 45 degrees) joined by walking, rising 0.75 m or more over 4 m² or more;
 //   * stairs: the flights FindFlights reads (a run between landings that climbs at least 1 m on a plane) whose floor is
 //     mostly level treads;
 //   * drops: an edge where a floor region of 16 m² or more meets floor more than a step (0.6 m, FootStep) lower in the next
-//     lattice cell, with open air between (no wall at head height, nothing between the two floors), in polylines of 1.5 m or more. Walkable steps,
-//     ramps and stairs never make one: they rise at most a step from one lattice cell to the next.
+//     lattice cell, with open air between (no wall at head height, nothing between the two floors; a railing's rail or a
+//     kerb too narrow to stand on does not stop it), in polylines of 1.5 m or more. Walkable steps, ramps and stairs never
+//     make one: they rise at most a step from one lattice cell to the next.
 public sealed partial class SpatialAnalysis
 {
     /// <summary>A face flatter than this slope (rise per run, 1:20) is level floor.</summary>
@@ -46,26 +47,13 @@ public sealed partial class SpatialAnalysis
         int n = _s.Count;
         double g = _g;
 
-        // The floor the reading uses: playable samples under a roof or the sky (a sample with nothing at all above it
-        // stands on the outside of the level: the top of a trim flush with a ceiling).
-        HUse = new bool[n];
-        HIdx = new List<int>();
-        foreach (int i in _w.PlayIdx)
-        {
-            if (!double.IsPositiveInfinity(_s[i].Headroom))
-            {
-                HUse[i] = true;
-                HIdx.Add(i);
-            }
-        }
-
         // Per playable sample: the slope of the face it stands on and its uphill direction.
         var slope = new double[n];
         var upX = new double[n];
         var upZ = new double[n];
         For(n, i =>
         {
-            if (!HUse[i])
+            if (!_w.Play[i])
             {
                 return;
             }
@@ -84,6 +72,24 @@ public sealed partial class SpatialAnalysis
             }
         });
 
+        // The floor the reading uses: the walkable floor players can reach (WalkGraph.PlayerReach: from the respawns and
+        // the Player Start, on foot, by falls and movement links; every playable sample in a level without them), under a
+        // roof or the sky (a sample with nothing at all above it stands on the outside of the level: the top of a trim
+        // flush with a ceiling).
+        Reached = _w.PlayerReach(i => slope[i]);
+        var inside = new bool[n];
+        For(n, i => inside[i] = _w.Play[i] && InsideSolidTop(_s[i].P));
+        HUse = new bool[n];
+        HIdx = new List<int>();
+        foreach (int i in _w.PlayIdx)
+        {
+            if (!double.IsPositiveInfinity(_s[i].Headroom) && (Reached is null || Reached[i]) && !inside[i])
+            {
+                HUse[i] = true;
+                HIdx.Add(i);
+            }
+        }
+
         bool Level(int i) => slope[i] < LevelSlope;
 
         // Feature of every sample: kind (HeightsReading.Kind*) and index.
@@ -95,28 +101,34 @@ public sealed partial class SpatialAnalysis
         var stairs = new List<HeightsFlight>();
         foreach (FlightShape f in FindFlights())
         {
-            int level = f.T.Count(Level);
-            if (level < 0.6 * f.T.Count)
+            List<int> treads = f.T.Where(i => HUse[i]).ToList();
+            if (treads.Count < 0.5 * f.T.Count)
+            {
+                continue; // a flight players cannot reach
+            }
+
+            int level = treads.Count(Level);
+            if (level < 0.6 * treads.Count)
             {
                 continue; // a ramp: read below from its sloped faces
             }
 
             int id = stairs.Count;
-            foreach (int i in f.T)
+            foreach (int i in treads)
             {
                 kind[i] = HeightsReading.KindStairs;
                 feature[i] = id;
             }
 
             double low = _flats![f.Bot].Y, high = f.Top >= 0 ? _flats[f.Top].Y : f.Ymax;
-            (double lx, double lz) = Middle(f.T);
+            (double lx, double lz) = Middle(treads);
             var marks = new List<HeightsMark>
             {
                 new(f.FootEdge.X, low, f.FootEdge.Z, f.Ux, f.Uz),
                 new(f.TopEdge.X, high, f.TopEdge.Z, f.Ux, f.Uz),
             };
             stairs.Add(new HeightsFlight(id, "stairs", low, high, new Vec3d(f.FootEdge.X, low, f.FootEdge.Z), new Vec3d(f.TopEdge.X, high, f.TopEdge.Z),
-                f.Ux, f.Uz, f.Run, f.Width, f.T.Count * g * g, lx, lz, marks));
+                f.Ux, f.Uz, f.Run, f.Width, treads.Count * g * g, lx, lz, marks));
         }
 
         // ---- flat floor: level playable samples within FlatTolerance of their neighbours ----
@@ -312,15 +324,15 @@ public sealed partial class SpatialAnalysis
             min = max = 0;
         }
 
-        // The colour range: the floor within StandWindow of where players stand (spawns, the player start, items), so a
-        // kill pit or a hidden room far below does not wash the playable storeys into one colour; every floor without
-        // stand points.
+        // The colour range: the reachable floor within StandWindow of where players stand (spawns, the player start, items
+        // on reachable floor), so a kill pit fallen into far below does not wash the playable storeys into one colour;
+        // every floor without stand points.
         double rangeMin = min, rangeMax = max;
         var stand = new List<double>();
         foreach (Vec3d p in _obj.Spawns.Select(s => s.P).Concat(_obj.Items.Select(it => it.P)))
         {
             int si = _w.Snap(p);
-            if (si >= 0)
+            if (si >= 0 && (Reached is null || Reached[si]))
             {
                 stand.Add(_s[si].P.Y);
             }
@@ -328,15 +340,20 @@ public sealed partial class SpatialAnalysis
 
         if (stand.Count > 0)
         {
+            // Floor that makes up a feature (a flat piece of FlatMinArea or more, a ramp, stairs): a reachable sliver (a
+            // plinth or kerb top a step up) does not stretch the range.
             double lo = stand.Min() - StandWindow, hi = stand.Max() + StandWindow;
             double wmin = double.MaxValue, wmax = double.MinValue;
-            foreach (int i in HIdx)
+            for (int pass = 0; pass < 2 && wmin > wmax; pass++)
             {
-                double y = _s[i].P.Y;
-                if (y >= lo && y <= hi)
+                foreach (int i in HIdx)
                 {
-                    wmin = Math.Min(wmin, y);
-                    wmax = Math.Max(wmax, y);
+                    double y = _s[i].P.Y;
+                    if (y >= lo && y <= hi && (pass == 1 || Reached is null || kind[i] != HeightsReading.KindNone))
+                    {
+                        wmin = Math.Min(wmin, y);
+                        wmax = Math.Max(wmax, y);
+                    }
                 }
             }
 
@@ -349,6 +366,7 @@ public sealed partial class SpatialAnalysis
         _ = PlayLattice; // built before any (parallel) FloorAt query
         return new HeightsReading(this, min, max, g, kind, feature, slope, flats, ramps, stairs, drops)
         {
+            Floor = Reached is null ? "all" : "reachable",
             Lowest = minAt,
             Highest = maxAt,
             RangeMin = rangeMin,
@@ -440,77 +458,99 @@ public sealed partial class SpatialAnalysis
 
             for (int d = 0; d < 4; d++)
             {
-                int ni = _s[i].I + dis[d], nk = _s[i].K + dks[d];
-                double lowY = double.NaN;
-                bool on = false;
-                if (cells.TryGetValue((ni, nk), out List<int>? there))
+                // The cell next to the sample, or the one past it when the floor runs on into the next cell without a
+                // sample of its own there (a railing or a low bracket over the deck's edge leaves it too little headroom):
+                // the drop is at the floor's real edge.
+                for (int step = 1; step <= 2; step++)
                 {
-                    foreach (int j in there)
+                    int ni = _s[i].I + (step * dis[d]), nk = _s[i].K + (step * dks[d]);
+                    double lowY = double.NaN;
+                    bool on = false;
+                    if (cells.TryGetValue((ni, nk), out List<int>? there))
                     {
-                        double dy = _s[j].P.Y - p.Y;
-                        if (dy >= -FootStep && dy <= 2.0)
+                        foreach (int j in there)
                         {
-                            on = true; // the floor goes on (a step at most), or rises in front (a platform, not a drop)
-                            break;
-                        }
+                            double dy = _s[j].P.Y - p.Y;
+                            if (dy >= -FootStep && dy <= 2.0 && _w.Play[j] && HUse[j] && (dy <= FootStep || highArea(j) >= DropMinHighArea))
+                            {
+                                // The floor goes on (a step at most), or rises in front (a platform, not a drop). A railing's
+                                // rail, its post tops or a kerb top (too narrow to stand on, or a perch) is neither, nor is floor
+                                // the reading leaves out (the deck under a post): the edge under it still drops.
+                                on = true;
+                                break;
+                            }
 
-                        if (dy < -FootStep && (double.IsNaN(lowY) || _s[j].P.Y > lowY))
-                        {
-                            lowY = _s[j].P.Y;
+                            if (dy < -FootStep && (double.IsNaN(lowY) || _s[j].P.Y > lowY))
+                            {
+                                lowY = _s[j].P.Y;
+                            }
                         }
                     }
-                }
 
-                if (on)
-                {
-                    continue;
-                }
+                    if (on)
+                    {
+                        break;
+                    }
 
-                // A wall in the way (head height: a railing stays a drop) is no drop.
-                var dir = new Vec3d(dis[d], 0, dks[d]);
-                if (_sp.Blocked(new Vec3d(p.X, p.Y + 1.6, p.Z), dir, g, SpaceSampler.HitFilter.Any))
-                {
-                    continue;
-                }
+                    // A wall in the way (head height: a railing stays a drop) is no drop.
+                    var dir = new Vec3d(dis[d], 0, dks[d]);
+                    if (_sp.Blocked(new Vec3d(p.X, p.Y + 1.6, p.Z), dir, step * g, SpaceSampler.HitFilter.Any))
+                    {
+                        break;
+                    }
 
-                // The next cell must be open air over the edge (a sample on a slanting wall looks across into solid), and
-                // open down to a lower floor (no slab between): the first floor below, straight down from the high floor's
-                // height over the next cell. Nothing at all below is no drop either (outside the level).
-                double cx = (ni + 0.5) * g, cz = (nk + 0.5) * g;
-                if (InSolid(new Vec3d(cx, p.Y + 0.4, cz)) || InSolid(new Vec3d(cx, p.Y + 1.6, cz)))
-                {
-                    continue;
-                }
+                    // The cell must be open air over the edge (a sample on a slanting wall looks across into solid), and
+                    // open down to a lower floor (no slab between): the first floor below, straight down from the high
+                    // floor's height over the cell. Nothing at all below is no drop either (outside the level).
+                    double cx = (ni + 0.5) * g, cz = (nk + 0.5) * g;
+                    double? hit = _sp.Cast(new Vec3d(cx, p.Y + 0.4, cz), new Vec3d(0, -1, 0), SkyFall, SpaceSampler.HitFilter.UpFacing);
+                    if (step == 1 && hit is double same && Math.Abs(p.Y + 0.4 - same - p.Y) <= 0.15)
+                    {
+                        continue; // the same floor runs on under something: look one cell further
+                    }
 
-                double? hit = _sp.Cast(new Vec3d(cx, p.Y + 0.4, cz), new Vec3d(0, -1, 0), SkyFall, SpaceSampler.HitFilter.UpFacing);
-                if (hit is not double h || p.Y + 0.4 - h > p.Y - FootStep)
-                {
-                    continue; // nothing below, or something (a ledge, a prop top, a slab) stands right there: not open
-                }
+                    if (InSolid(new Vec3d(cx, p.Y + 0.4, cz)) || InSolid(new Vec3d(cx, p.Y + 1.6, cz)))
+                    {
+                        break;
+                    }
 
-                double below = p.Y + 0.4 - h;
-                if (double.IsNaN(lowY) || below > lowY + 0.15)
-                {
-                    lowY = below; // the first floor below (one no player stands on, when the lattice has none there)
-                }
+                    if (hit is not double h || p.Y + 0.4 - h > p.Y - FootStep)
+                    {
+                        break; // nothing below, or something (a ledge, a prop top, a slab) stands right there: not open
+                    }
 
-                (int, int) a, b;
-                if (dis[d] != 0)
-                {
-                    int x = dis[d] > 0 ? _s[i].I + 1 : _s[i].I;
-                    (a, b) = ((x, _s[i].K), (x, _s[i].K + 1));
-                }
-                else
-                {
-                    int z = dks[d] > 0 ? _s[i].K + 1 : _s[i].K;
-                    (a, b) = ((_s[i].I, z), (_s[i].I + 1, z));
-                }
+                    double below = p.Y + 0.4 - h;
+                    if (double.IsNaN(lowY) || below > lowY + 0.15)
+                    {
+                        lowY = below; // the first floor below (one no player stands on, when the lattice has none there)
+                    }
 
-                (found[i] ??= new List<DropEdge>()).Add(new DropEdge(a, b, p.Y, lowY, dis[d], dks[d]));
+                    // The unit edge between this cell and the one before it.
+                    int bi = _s[i].I + ((step - 1) * dis[d]), bk = _s[i].K + ((step - 1) * dks[d]);
+                    (int, int) a, b;
+                    if (dis[d] != 0)
+                    {
+                        int x = dis[d] > 0 ? bi + 1 : bi;
+                        (a, b) = ((x, bk), (x, bk + 1));
+                    }
+                    else
+                    {
+                        int z = dks[d] > 0 ? bk + 1 : bk;
+                        (a, b) = ((bi, z), (bi + 1, z));
+                    }
+
+                    (found[i] ??= new List<DropEdge>()).Add(new DropEdge(a, b, p.Y, lowY, dis[d], dks[d]));
+                    break;
+                }
             }
         });
 
-        var edges = found.Where(l => l is not null).SelectMany(l => l!).ToList();
+        // One unit edge per lattice side and low side: a deck of two stacked floors (a grating over its slab, a tread inside
+        // a stair's collision ramp) finds each edge twice, and a doubled edge would end every chain at each corner.
+        var edges = found.Where(l => l is not null).SelectMany(l => l!)
+            .GroupBy(e => (e.A, e.B, e.Di, e.Dk))
+            .Select(gr => gr.OrderByDescending(e => e.High).First())
+            .ToList();
         var result = new List<HeightsDrop>();
         if (edges.Count == 0)
         {
@@ -573,26 +613,32 @@ public sealed partial class SpatialAnalysis
                 double low = lows.Length > 0 ? Med(lows) : double.NaN;
 
                 // The low side of each simplified segment: the unit edges' step directions that lie along it.
+                // The low side and the high floor of each simplified segment, from the unit edges that lie along it (a
+                // drop round a deck that slopes from one height to another keeps each side's own height).
                 var side = new List<(double X, double Z)>();
+                var segHigh = new List<double>();
                 for (int k = 0; k + 1 < simple.Count; k++)
                 {
                     double ax = simple[k].X, az = simple[k].Z, bx = simple[k + 1].X, bz = simple[k + 1].Z;
                     double len = Math.Sqrt(((bx - ax) * (bx - ax)) + ((bz - az) * (bz - az)));
                     double nx = len > 1e-9 ? -(bz - az) / len : 0, nz = len > 1e-9 ? (bx - ax) / len : 0;
                     double acc = 0;
+                    var highs = new List<double>();
                     foreach (DropEdge e in mine)
                     {
                         double mx = (e.A.I + e.B.I) * g / 2, mz = (e.A.K + e.B.K) * g / 2;
                         if (Analysis.Recreation.RefMask.SegDist(mx, mz, ax, az, bx, bz) <= 0.4)
                         {
                             acc += (e.Di * nx) + (e.Dk * nz);
+                            highs.Add(e.High);
                         }
                     }
 
                     side.Add(acc >= 0 ? (nx, nz) : (-nx, -nz));
+                    segHigh.Add(highs.Count > 0 ? Med(highs) : high);
                 }
 
-                result.Add(new HeightsDrop(result.Count, simple, side, high, low, length));
+                result.Add(new HeightsDrop(result.Count, simple, side, high, low, length) { SegmentHigh = segHigh });
             }
         }
 
@@ -602,6 +648,33 @@ public sealed partial class SpatialAnalysis
 
     /// <summary>How far down (m) the drop probe looks for a lower floor.</summary>
     private const double SkyFall = 60;
+
+    /// <summary>
+    /// True when a floor sample lies inside a solid: the first face straight up from it (invisible collision helpers
+    /// skipped) faces up — a slab's top coinciding with the plate under it, a stair tread inside a visible wedge.
+    /// </summary>
+    private bool InsideSolidTop(Vec3d p)
+    {
+        double y = p.Y + 0.02;
+        for (int k = 0; k < 8; k++)
+        {
+            if (_sp.Cast(new Vec3d(p.X, y, p.Z), new Vec3d(0, 1, 0), SpaceSampler.SkyCap, SpaceSampler.HitFilter.Any, out int f) is not double d || f < 0)
+            {
+                return false;
+            }
+
+            SpaceSampler.SFace face = _sp.Faces[f];
+            if (!face.Floor && face.N.Y >= SpaceSampler.FloorNormalY)
+            {
+                y += d + 0.01; // an invisible collision helper (a flight's collision ramp): look past it
+                continue;
+            }
+
+            return face.N.Y > 0.1;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// True when a point lies inside solid: straight up it first meets the back of a floor, or straight down the back of
@@ -739,17 +812,22 @@ public sealed partial class SpatialAnalysis
 
     /// <summary>
     /// The walkable floor under a point for the overlay's pixels: the first up-facing face below <paramref name="top"/>
-    /// (invisible collision helpers skipped, as the renderer skips them), and whether a playable sample stands on it.
+    /// (invisible collision helpers skipped, as the renderer skips them) that reachable floor stands on. A surface no
+    /// player reaches (hanging rock, a stalactite, a vault's or roof's top, a ledge out of reach) is looked through when
+    /// reachable floor lies under it in that lattice column with open air between (its ceiling at or under the surface);
+    /// otherwise that surface is the hit, not walkable.
     /// </summary>
     internal HeightsHit? FloorAt(double x, double z, double top, int[] kind, int[] feature, double[] slope)
     {
         double y = top;
-        for (int k = 0; k < 6; k++)
+        HeightsHit? first = null;
+        int ci = (int)Math.Floor(x / _g), ck = (int)Math.Floor(z / _g);
+        for (int k = 0; k < 24; k++)
         {
             double? d = _sp.Cast(new Vec3d(x, y, z), new Vec3d(0, -1, 0), 2000, SpaceSampler.HitFilter.UpFacing, out int f);
             if (d is not double dist || f < 0)
             {
-                return null;
+                return first;
             }
 
             SpaceSampler.SFace face = _sp.Faces[f];
@@ -761,52 +839,97 @@ public sealed partial class SpatialAnalysis
             }
 
             double faceSlope = face.N.Y > 1e-6 ? Math.Sqrt((face.N.X * face.N.X) + (face.N.Z * face.N.Z)) / face.N.Y : 99;
-            if (!face.Floor)
-            {
-                return new HeightsHit(hy, false, false, HeightsReading.KindNone, -1);
-            }
-
-            // The nearest playable sample on this floor (this lattice cell or a neighbour).
-            int ci = (int)Math.Floor(x / _g), ck = (int)Math.Floor(z / _g);
-            double tol = 0.2 + (1.5 * _g * Math.Min(faceSlope, 1.3));
             int best = -1;
-            double bestD = double.MaxValue;
-            for (int di = -1; di <= 1; di++)
+            if (face.Floor)
             {
-                for (int dk = -1; dk <= 1; dk++)
+                // The nearest reachable sample on this floor (this lattice cell or a neighbour).
+                double tol = 0.2 + (1.5 * _g * Math.Min(faceSlope, 1.3));
+                double bestD = double.MaxValue;
+                for (int di = -1; di <= 1; di++)
                 {
-                    if (!PlayLattice.TryGetValue((ci + di, ck + dk), out List<int>? list))
+                    for (int dk = -1; dk <= 1; dk++)
                     {
-                        continue;
-                    }
-
-                    foreach (int i in list)
-                    {
-                        Vec3d p = _s[i].P;
-                        if (Math.Abs(p.Y - hy) > tol)
+                        if (!PlayLattice.TryGetValue((ci + di, ck + dk), out List<int>? list))
                         {
                             continue;
                         }
 
-                        double dd = ((p.X - x) * (p.X - x)) + ((p.Z - z) * (p.Z - z));
-                        if (dd < bestD)
+                        foreach (int i in list)
                         {
-                            bestD = dd;
-                            best = i;
+                            Vec3d p = _s[i].P;
+                            if (Math.Abs(p.Y - hy) > tol)
+                            {
+                                continue;
+                            }
+
+                            double dd = ((p.X - x) * (p.X - x)) + ((p.Z - z) * (p.Z - z));
+                            if (dd < bestD)
+                            {
+                                bestD = dd;
+                                best = i;
+                            }
                         }
                     }
                 }
             }
 
-            if (best < 0)
+            if (best >= 0)
             {
-                return new HeightsHit(hy, false, faceSlope >= LevelSlope, HeightsReading.KindNone, -1);
+                return new HeightsHit(hy, true, faceSlope >= LevelSlope, kind[best], feature[best]);
             }
 
-            return new HeightsHit(hy, true, faceSlope >= LevelSlope, kind[best], feature[best]);
+            first ??= new HeightsHit(hy, false, face.Floor && faceSlope >= LevelSlope, HeightsReading.KindNone, -1);
+            if (!HangsOverFloor(ci, ck, hy))
+            {
+                return first;
+            }
+
+            y = hy - 0.01;
         }
 
-        return null;
+        return first;
+    }
+
+    /// <summary>
+    /// True when reachable floor in lattice cell (<paramref name="ci"/>, <paramref name="ck"/>) lies under height
+    /// <paramref name="y"/> with its ceiling (the first face over it) no higher: what is at <paramref name="y"/> hangs
+    /// over open floor rather than standing on it.
+    /// </summary>
+    private bool HangsOverFloor(int ci, int ck, double y)
+    {
+        if (!PlayLattice.TryGetValue((ci, ck), out List<int>? list))
+        {
+            return false;
+        }
+
+        foreach (int i in list)
+        {
+            if (_s[i].P.Y < y - 0.05 && _s[i].P.Y + _s[i].Headroom <= y + 0.05)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The floor players can reach (<see cref="WalkGraph.PlayerReach"/>), or null when no spawn stands on floor (every playable sample counts).</summary>
+    internal bool[]? Reached { get; private set; }
+
+    /// <summary>The floor players can reach (<see cref="PlayerFloor"/>), without the rest of the heights reading; null when no spawn stands on floor.</summary>
+    internal bool[]? ReachedFloor() => _w.PlayerReach(SlopeAt);
+
+    /// <summary>The slope (rise per run) of the floor face sample <paramref name="i"/> stands on (0 when none is found).</summary>
+    private double SlopeAt(int i)
+    {
+        Vec3d p = _s[i].P;
+        if (_sp.Cast(new Vec3d(p.X, p.Y + 0.05, p.Z), new Vec3d(0, -1, 0), 0.3, SpaceSampler.HitFilter.UpFacing, out int f) is not null && f >= 0)
+        {
+            Vec3d nn = _sp.Faces[f].N;
+            return nn.Y > 1e-6 ? Math.Sqrt((nn.X * nn.X) + (nn.Z * nn.Z)) / nn.Y : 0;
+        }
+
+        return 0;
     }
 
     /// <summary>The samples the heights reading stands on (see <see cref="ReadHeights"/>), by index and as a list.</summary>
@@ -866,6 +989,9 @@ public sealed record HeightsDrop(int Index, IReadOnlyList<(double X, double Z)> 
 {
     /// <summary>The drop in metres (NaN into nothing).</summary>
     public double Drop => High - Low;
+
+    /// <summary>The high floor along each segment (<see cref="Points"/>[k] to [k + 1]); <see cref="High"/> is their median.</summary>
+    public IReadOnlyList<double> SegmentHigh { get; init; } = Array.Empty<double>();
 }
 
 /// <summary>The floor under a point: its height, whether a player stands there, whether it slopes, and its feature.</summary>
@@ -918,8 +1044,9 @@ public sealed class HeightsReading
     public double Max { get; }
 
     /// <summary>
-    /// The heights the colour map spans: the floor within 8 m of the stand points (spawns, the player start, items) —
-    /// a kill pit or a hidden room far below or above takes the end colour — or every floor in a level without them.
+    /// The heights the colour map spans: the reachable floor (its flat pieces of 2 m² or more, ramps and stairs) within
+    /// 8 m of the stand points (spawns, the player start, items on reachable floor) — a kill pit fallen into far below is
+    /// left out of the colour range — or every floor in a level without spawns.
     /// </summary>
     public double RangeMin { get; init; }
 
@@ -944,22 +1071,14 @@ public sealed class HeightsReading
     /// <summary>The floor under (x, z), searching down from <paramref name="top"/>; null over nothing.</summary>
     public HeightsHit? FloorAt(double x, double z, double top) => _a.FloorAt(x, z, top, _kind, _feature, _slope);
 
+    /// <summary>The floor the reading covers: "reachable" (from the spawns: WalkGraph.PlayerReach) or "all" (a level without spawns).</summary>
+    public string Floor { get; init; } = "all";
+
     /// <summary>
-    /// Measures a level's heights: the walk graph over all of its floor (every floor piece of 16 m² or more is playable,
-    /// not only the floor the spawns reach; no focus window). Throws <see cref="SpatialException"/> when the level has no
-    /// floor to measure.
+    /// Measures a level's heights on the walkable floor players can reach (<see cref="PlayerFloor"/>; every floor piece
+    /// of 16 m² or more in a level without spawns; no focus window). Throws <see cref="SpatialException"/> when the level
+    /// has no floor to measure.
     /// </summary>
-    public static HeightsReading Measure(SpatialLevel level, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(level);
-        var options = new SpatialOptions
-        {
-            Focus = false,
-            MovementLinks = false,
-            PlayableAllFloor = true,
-            MaxSamples = 1_500_000,
-        };
-        SpatialAnalysis a = SpatialAnalysis.Run(level, options, ct);
-        return a.ReadHeights();
-    }
+    public static HeightsReading Measure(SpatialLevel level, CancellationToken ct = default) =>
+        SpatialAnalysis.Run(level, PlayerFloor.Options, ct).ReadHeights();
 }

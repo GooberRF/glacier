@@ -83,8 +83,10 @@ public enum RenderOverlays
 /// <c>y</c>, <c>thickness</c>, <c>below</c> (plan slice), <c>camera</c> / <c>look</c> ([x,y,z]) and
 /// <c>fov</c> (vertical degrees) or <c>hfov</c> (horizontal degrees: the vertical field of view follows from the image's aspect),
 /// <c>eyeHeight</c> (camera view: put the camera this many metres above the floor under it, keeping the pitch), <c>region</c> ([minx,miny,minz,maxx,maxy,maxz]) | <c>room</c> (index) |
-/// <c>uid</c>, <c>mode</c> (lit|textured|lightmaps|rooms|wireframe|seethrough|heights: heights colours the walkable floor
-/// by height alone, plan and top views), <c>width</c>,
+/// <c>uid</c>, <c>margin</c> (plan and orthographic views: space round the framing on each side, a fraction of its size;
+/// default 0 for a region, framed exactly, 0.05 otherwise), <c>mode</c> (lit|textured|lightmaps|rooms|wireframe|seethrough|heights:
+/// heights colours the walkable floor by height alone, plan and top views), <c>range</c> ([min, max] metres: the heights
+/// colour bar's fixed ends), <c>width</c>,
 /// <c>height</c> (a fixed image size), <c>maxSide</c> (without width/height: the image's longest side, default
 /// 1024; an orthographic view sizes the image to the framed geometry's or region's proportions), <c>overlays</c> (array of grid|scale|objects|labels|links|holes|legend|heights, or "none"),
 /// <c>icons</c> (true|false, or "icons" / "noicons" in the overlays list: the editor's 3-D object icons in a non-plan view;
@@ -141,6 +143,18 @@ public sealed class RenderSpec
 
     /// <summary>An explicit framing box (min, max).</summary>
     public (Vector3 Min, Vector3 Max)? Region { get; init; }
+
+    /// <summary>
+    /// The framing margin on each side of an orthographic view, as a fraction of the framed box's size (null = the
+    /// default: 0 for a region, which is framed exactly, <see cref="DefaultMargin"/> for the level, a room or a uid).
+    /// </summary>
+    public float? Margin { get; init; }
+
+    /// <summary>The margin round the level's, a room's or a uid's geometry when none is given.</summary>
+    public const float DefaultMargin = 0.05f;
+
+    /// <summary>The heights colour map's fixed range (min, max) in metres, or null for the reachable floor's own range.</summary>
+    public (float Min, float Max)? HeightsRange { get; init; }
 
     public int? Room { get; init; }
 
@@ -347,6 +361,37 @@ public sealed class RenderSpec
             throw Usage("Floor heights (--mode heights, the heights overlay) are drawn on the plan and top views only.");
         }
 
+        (float, float)? heightsRange = null;
+        if (args["range"] is JsonNode rangeNode)
+        {
+            float[] hr = Floats(rangeNode, "range", 2);
+            if (hr[1] - hr[0] < 0.1f)
+            {
+                throw Usage("range needs min,max with max at least 0.1 m above min (the heights colour bar's two ends, metres).");
+            }
+
+            if (mode != "heights" && (overlays & RenderOverlays.Heights) == 0)
+            {
+                throw Usage("range fixes the floor heights colour bar: use it with --mode heights or the heights overlay.");
+            }
+
+            heightsRange = (hr[0], hr[1]);
+        }
+
+        float? margin = Num(args, "margin");
+        if (margin is not null)
+        {
+            if (margin is < 0f or > 1f)
+            {
+                throw Usage("margin must be 0 to 1: the space added round the framing on each side, as a fraction of its size.");
+            }
+
+            if (view is RenderView.Iso or RenderView.Camera)
+            {
+                throw Usage("margin applies to the plan and orthographic views (iso frames what it draws; a camera is aimed).");
+            }
+        }
+
         if (Bool(args, "icons") is bool flag)
         {
             if (icons is bool listed && listed != flag)
@@ -385,6 +430,8 @@ public sealed class RenderSpec
             HFovDegrees = hfov,
             EyeHeight = eyeHeight,
             Region = region,
+            Margin = margin,
+            HeightsRange = heightsRange,
             Room = room,
             Uid = uid,
             Mode = mode,

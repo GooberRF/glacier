@@ -58,10 +58,24 @@ public static class UvOps
     /// in the same direction and tile continuously across the seam. World == local for an un-rotated
     /// brush at the origin.
     /// </summary>
+    /// <remarks>
+    /// The signs are RED's (RED.exe FUN_00499820, read from the binary and confirmed on the stock levels' brush faces:
+    /// 48,000+ axis-aligned faces of unrotated brushes in levelsm/levels1, air and solid alike, follow it as their most
+    /// common orientation): a face along X maps U = z, negated when its normal points -X; along Z, U = x, negated when
+    /// the normal points +Z; with V = -y on both, so a texture reads the right way round from in front of every wall.
+    /// A face along Y maps U = x, negated when the normal points +Y, and V = +z.
+    /// </remarks>
     public static void BoxMap(Geometry g, Face f, Mat3 rotation, Vec3 position, float pixelsPerMeter, int texWidthPx, int texHeightPx)
     {
-        (int uAxis, int vAxis) = GeometryUtil.DominantProjection(rotation.Transform(f.Plane.Normal));
-        Project(g, f, rotation, position, uAxis, vAxis, pixelsPerMeter, texWidthPx, texHeightPx);
+        Vec3 n = rotation.Transform(f.Plane.Normal);
+        (int uAxis, int vAxis) = GeometryUtil.DominantProjection(n);
+        (float su, float sv) = uAxis switch
+        {
+            2 => (n.X > 0f ? 1f : -1f, 1f),    // facing ±X: U = ±z
+            _ when vAxis == 2 => (n.Y > 0f ? -1f : 1f, -1f), // facing ±Y: U = ∓x, V = +z
+            _ => (n.Z > 0f ? -1f : 1f, 1f),    // facing ±Z: U = ∓x
+        };
+        Project(g, f, rotation, position, uAxis, vAxis, pixelsPerMeter, texWidthPx, texHeightPx, su, sv);
     }
 
     /// <summary>Box-maps a single face with no brush transform (identity rotation at the origin — world == local).</summary>
@@ -169,10 +183,11 @@ public static class UvOps
     /// world by <paramref name="rotation"/> / <paramref name="position"/> first. V is negated so +V
     /// points down, matching stock RED and the planar-UV default.
     /// </summary>
-    private static void Project(Geometry g, Face f, Mat3 rotation, Vec3 position, int uAxis, int vAxis, float pixelsPerMeter, int texWidthPx, int texHeightPx)
+    private static void Project(Geometry g, Face f, Mat3 rotation, Vec3 position, int uAxis, int vAxis, float pixelsPerMeter, int texWidthPx, int texHeightPx,
+        float signU = 1f, float signV = 1f)
     {
-        float scaleU = pixelsPerMeter / Math.Max(1, texWidthPx);
-        float scaleV = pixelsPerMeter / Math.Max(1, texHeightPx);
+        float scaleU = signU * pixelsPerMeter / Math.Max(1, texWidthPx);
+        float scaleV = signV * pixelsPerMeter / Math.Max(1, texHeightPx);
         foreach (FaceVertex fv in f.Vertices)
         {
             Vec3 pos = position.Add(rotation.Transform(g.Vertices[fv.Index]));

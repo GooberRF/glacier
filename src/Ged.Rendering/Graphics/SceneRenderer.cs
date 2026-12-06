@@ -330,7 +330,7 @@ public sealed class SceneRenderer : IDisposable
     private void DrawBatch(GpuBatch b, bool bindTextures = true)
     {
         IRenderContext ctx = Ctx;
-        UpdateDraw(Matrix4x4.Identity, b.Tint, 0, b.HasLightmap, b.Scroll);
+        UpdateDraw(Matrix4x4.Identity, b.Tint, 0, b.HasLightmap, b.Scroll, b.NoFog);
         ctx.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
         ctx.SetVertexBuffer(b.VertexBuffer, Scene.WorldVertex.SizeInBytes);
         ctx.SetIndexBuffer(b.IndexBuffer);
@@ -507,14 +507,14 @@ public sealed class SceneRenderer : IDisposable
         Ctx.UpdateConstantBuffer(_frameCb, in frame);
     }
 
-    private void UpdateDraw(Matrix4x4 world, Vector4 tint, uint pickId, bool hasLightmap, Vector2 scroll = default)
+    private void UpdateDraw(Matrix4x4 world, Vector4 tint, uint pickId, bool hasLightmap, Vector2 scroll = default, bool noFog = false)
     {
         var draw = new DrawConstants
         {
             World = world,
             Tint = tint,
             PickId = pickId,
-            HasLightmap = hasLightmap ? 1u : 0u,
+            HasLightmap = (hasLightmap ? DrawConstants.LightmapBit : 0u) | (noFog ? DrawConstants.NoFogBit : 0u),
             Scroll = scroll,
         };
         Ctx.UpdateConstantBuffer(_drawCb, in draw);

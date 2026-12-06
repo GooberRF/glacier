@@ -49,14 +49,21 @@ public sealed partial class AutomationCommands
     /// <summary>
     /// <c>harvest</c> — args: <c>source?</c> (one level or packfile; needs <c>group</c> and <c>out</c>), <c>sources?</c>
     /// (a manifest; default <c>library/sources.json</c> beside the located library), <c>root?</c>, <c>out?</c>,
-    /// <c>group?</c>, <c>jobs?</c>. Level files are only read; the output folder must be inside the allowed write
-    /// folders and may not be, contain or lie inside a source folder. The host's RF install supplies stock textures.
+    /// <c>group?</c>, <c>jobs?</c>, <c>stock?</c> (the host RF install's stock level packfiles into group <c>stock</c>;
+    /// default out <see cref="ModuleLibraryCommands.StockOutput"/>). Level files are only read; the output folder must be
+    /// inside the allowed write folders and may not be, contain or lie inside a source folder. The host's RF install
+    /// supplies stock textures.
     /// </summary>
     private async Task<AutomationResponse> HarvestAsync(AutomationRequest r, CancellationToken ct)
     {
         string? outDir = Str(r, "out");
         string? source = Str(r, "source");
-        if (outDir is null && source is null)
+        bool stock = Bool(r, "stock");
+        if (outDir is null && stock)
+        {
+            outDir = ModuleLibraryCommands.StockOutput();
+        }
+        else if (outDir is null && source is null)
         {
             ModuleLibraryLocation loc = ModuleLibraryLocator.Locate();
             outDir = loc.Directory;
@@ -80,7 +87,7 @@ public sealed partial class AutomationCommands
         string? rf = _host.RfInstallDir;
         string? sources = Str(r, "sources"), root = Str(r, "root"), group = Str(r, "group");
         (ModuleHarvestReport report, JsonObject result) = await Task.Run(() => ModuleLibraryCommands.Harvest(
-            source, sources, root, outDir, group, rf, (int)jobs, log: null, environment: null, ct), ct).ConfigureAwait(true);
+            source, sources, root, outDir, group, rf, (int)jobs, stock, log: null, environment: null, ct), ct).ConfigureAwait(true);
         _host.ReportActivity($"{Prefix(r)} harvested {report.Modules.Count} module(s) from {report.LevelsRead} level(s)");
         return new AutomationResponse { Ok = true, Command = r.Command, Result = result };
     }

@@ -295,7 +295,9 @@ public sealed class CraftAuditTests
             """;
         string Once()
         {
-            JsonObject j = CraftAudit.Run(Build(script), new CraftAuditOptions { ObjectBounds = Cube }).ToJson();
+            // No time limit: the default 60 s wall-clock budget can cut one of the two runs short on a loaded machine,
+            // and determinism is about the findings, not the clock (the cut-short case is checked on its own below).
+            JsonObject j = CraftAudit.Run(Build(script), new CraftAuditOptions { ObjectBounds = Cube, Budget = new SpatialBudget { TimeLimit = null } }).ToJson();
             j.Remove("rules");
             return j.ToJsonString();
         }
@@ -343,6 +345,77 @@ public sealed class CraftAuditTests
 
         // A 1 m crate held against the wall in mid-air is no fixture: it still floats.
         Assert.Contains(floating, f => f.Kind == "floating" && Math.Abs(f.Pos.X + 8) < 0.5);
+    }
+
+    private static string Lua(FormattableString s) => FormattableString.Invariant(s) + "\n";
+
+    /// <summary>
+    /// A catwalk deck (a detail slab, 1.6 m wide) climbing 0.4 m along a 4 m diagonal from plan point (ox, oz), its top
+    /// 1.14 to 1.47 m over the hall floor, on two structural columns.
+    /// </summary>
+    private static string SlopedDeck(double ox, double oz) =>
+        Lua($"level.brush{{pos = {{{ox}, 0.5, {oz}}}, size = {{0.4, 1.0, 0.4}}, texture = 'mtl_floor01.tga'}}")
+        + Lua($"level.brush{{pos = {{{ox + 2.83}, 0.65, {oz + 2.83}}}, size = {{0.4, 1.3, 0.4}}, texture = 'mtl_floor01.tga'}}")
+        + Lua($"kit.beam{{name = 'deck{ox}_{oz}', from = {{{ox - 0.3}, 1.0, {oz - 0.3}}}, to = {{{ox + 3.13}, 1.4, {oz + 3.13}}}, size = {{1.6, 0.2}}, texture = 'mtl_floor01.tga'}}");
+
+    /// <summary>A pipe rail <paramref name="up"/> m over the sloped deck's top, from its foot post to its head post.</summary>
+    private static string SlopedRail(double ox, double oz, double up, double size) =>
+        Lua($"kit.beam{{name = 'rail{ox}_{oz}_{up}', from = {{{ox}, {1.135 + up}, {oz}}}, to = {{{ox + 2.83}, {1.465 + up}, {oz + 2.83}}}, size = {size}, texture = 'mtl_floor01.tga'}}");
+
+    [Fact]
+    public void A_Sloped_Rail_Between_Posts_Over_A_Sloped_Deck_Is_Supported_And_One_Without_Posts_Floats()
+    {
+        // The same sloped catwalk three times. On the first, the pipe rail (1 m up) and the mid rail (0.5 m up) run
+        // diagonally between two thin posts and slope with the deck: held at both ends. On the second, the same rail hangs
+        // with no posts: it floats about 1 m over the deck. On the third, a trim lies along the deck's sloped top.
+        string posts = Lua($"level.brush{{pos = {{-6, 1.67, -4}}, size = {{0.13, 1.24, 0.13}}, detail = true, texture = 'mtl_floor01.tga'}}")
+            + Lua($"level.brush{{pos = {{-3.17, 2.0, -1.17}}, size = {{0.13, 1.24, 0.13}}, detail = true, texture = 'mtl_floor01.tga'}}");
+        SpatialLevel level = Build(Hall + SlopedDeck(-6, -4) + posts + SlopedRail(-6, -4, 1.0, 0.08) + SlopedRail(-6, -4, 0.5, 0.05)
+            + SlopedDeck(3, -4) + SlopedRail(3, -4, 1.0, 0.08)
+            + SlopedDeck(-6, 3) + Lua($"kit.beam{{name = 'trim', from = {{-5.6, 1.357, 3.4}}, to = {{-3.6, 1.59, 5.4}}, size = {{0.6, 0.35}}, texture = 'mtl_floor01.tga'}}"));
+        CraftAuditReport r = Audit(level, "props");
+        List<CraftFinding> bad = r.Findings.Where(f => f.Kind is "floating" or "sunk").ToList();
+        Assert.DoesNotContain(bad, f => f.Pos.X is > -6.5 and < -2.5 && f.Pos.Z is > -4.5 and < -0.5);
+        Assert.DoesNotContain(bad, f => f.Pos.X is > -6.5 and < -2.5 && f.Pos.Z is > 2.5 and < 6.5);
+        Assert.Contains(bad, f => f.Kind == "floating" && f.Pos.X is > 2.5 and < 6.5 && f.Pos.Z is > -4.5 and < -0.5 && f.Value is > 0.7 and < 1.1);
+    }
+
+    [Fact]
+    public void Facade_Girders_And_Ribs_Hung_Between_Structure_Are_Supported_And_Free_Ones_Still_Float_Or_Sink()
+    {
+        // A facade (structural wall at z = 10) with two structural ribs standing 1.5 m out of it.
+        //  - a detail girder spans the 3.6 m between the ribs' sides, 1 m out from the wall and 2.5 m up: held at both ends;
+        //  - a diagonal girder (a parallelogram in plan) hung between two detail ledge pieces at the same height;
+        //  - a detail rib standing on a sill band, under the band over it, beside a sill block whose top is 1 m above the
+        //    rib's foot (it runs through the sill): held at both ends, not sunk;
+        //  - the same girder with only one rib (its far end free) floats, and a crate sunk 0.3 m into the floor with a
+        //    crate stacked exactly on it is still sunk.
+        SpatialLevel level = Build(Hall + """
+            level.brush{pos = {0, 3, 10.5}, size = {24, 6, 1}, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-8, 2.5, 9.25}, size = {0.6, 5, 1.5}, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-4, 2.5, 9.25}, size = {0.6, 5, 1.5}, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-6, 2.8, 9}, size = {3.4, 0.6, 0.5}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {6, 2.5, 9.25}, size = {0.6, 5, 1.5}, texture = "mtl_floor01.tga"}
+            level.brush{pos = {7.8, 2.8, 9}, size = {3, 0.6, 0.5}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {0, 2.3, 6}, size = {8, 0.6, 2}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {0, 4.3, 6}, size = {8, 0.8, 2}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-0.6, 3.25, 6}, size = {0.8, 1.3, 0.7}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {1.05, 3.1, 6}, size = {3.5, 1, 2}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush_from_points{points = {{-3.1, 2.5, 1.5}, {-3.1, 3.1, 1.5}, {-3.1, 2.5, 2.5}, {-3.1, 3.1, 2.5}, {-1.1, 2.5, 0.3}, {-1.1, 3.1, 0.3}, {-1.1, 2.5, 1.3}, {-1.1, 3.1, 1.3}}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-3.6, 2.8, 2.0}, size = {1, 0.6, 2}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-0.6, 2.8, 0.8}, size = {1, 0.6, 2}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-3.6, 1.25, 2.0}, size = {0.3, 2.5, 0.3}, texture = "mtl_floor01.tga"}
+            level.brush{pos = {-0.6, 1.25, 0.8}, size = {0.3, 2.5, 0.3}, texture = "mtl_floor01.tga"}
+            level.brush{pos = {8, 0.2, -6}, size = {1, 1, 1}, detail = true, texture = "mtl_floor01.tga"}
+            level.brush{pos = {8, 1.2, -6}, size = {1, 1, 1}, detail = true, texture = "mtl_floor01.tga"}
+            """);
+        CraftAuditReport r = Audit(level, "props");
+        List<CraftFinding> bad = r.Findings.Where(f => f.Kind is "floating" or "sunk").ToList();
+        Assert.DoesNotContain(bad, f => Math.Abs(f.Pos.X + 6) < 1.5 && f.Pos.Z > 8);
+        Assert.DoesNotContain(bad, f => Math.Abs(f.Pos.X + 0.6) < 0.5 && Math.Abs(f.Pos.Z - 6) < 0.5);
+        Assert.DoesNotContain(bad, f => f.Pos.X > -3.2 && f.Pos.X < -1 && f.Pos.Z > 0 && f.Pos.Z < 3);
+        Assert.Contains(bad, f => f.Kind == "floating" && f.Pos.X > 6.2 && f.Pos.Z > 8 && f.Value is > 2.2 and < 2.8);
+        Assert.Contains(bad, f => f.Kind == "sunk" && Math.Abs(f.Pos.X - 8) < 0.5 && Math.Abs(f.Pos.Z + 6) < 0.5 && f.Value is > 0.25 and < 0.35);
     }
 
     [Fact]

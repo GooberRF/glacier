@@ -612,16 +612,28 @@ local function emit_part(ctx, w, sp, role, purpose)
   local tex = tex_for(th, st, p.tex)
   local cx, cy, cz = (w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2, (w.z0 + w.z1) / 2
   local sx, sy, sz = w.x1 - w.x0, w.y1 - w.y0, w.z1 - w.z0
+  -- A prop planned on the space's floor where the floor under it is higher (a plinth, a raised half, a ramp's foot)
+  -- would stand sunk into it: it is left out rather than buried.
+  local g = K.ground_point(cx, cz, w.y1 - 0.05).y
+  if g ~= nil and g > w.y0 + 0.15 and g < w.y1 then
+    ctx.count.sunk = (ctx.count.sunk or 0) + 1
+    return nil
+  end
   local spec = nil
+  -- round props follow the detail budget's level-wide pressure (read once per call; props stand on the floor)
+  local function sides(n)
+    if ctx.lod_c == nil then ctx.lod_c = K.detail_coarse(cx, w.y0 + 0.1, cz, true) end
+    return K.sides_for(n, ctx.lod_c)
+  end
   if p.shape == "box" then
     spec = { shape = "box", pos = { cx, cy, cz }, size = { sx, sy, sz }, detail = true }
   elseif p.shape == "cyl" then
-    spec = { shape = "cylinder", pos = { cx, cy, cz }, size = { sx, sy, sz }, sides = p.rough and 8 or 10, detail = true }
+    spec = { shape = "cylinder", pos = { cx, cy, cz }, size = { sx, sy, sz }, sides = sides(p.rough and 8 or 10), detail = true }
   else -- pipe_u: a cylinder lying along the longer horizontal extent
     if sx >= sz then
-      spec = { shape = "cylinder", pos = { cx, cy, cz }, size = { sy, sx, sz }, sides = 10, detail = true, rot = { roll = 90 } }
+      spec = { shape = "cylinder", pos = { cx, cy, cz }, size = { sy, sx, sz }, sides = sides(10), detail = true, rot = { roll = 90 } }
     else
-      spec = { shape = "cylinder", pos = { cx, cy, cz }, size = { sx, sz, sy }, sides = 10, detail = true, rot = { pitch = 90 } }
+      spec = { shape = "cylinder", pos = { cx, cy, cz }, size = { sx, sz, sy }, sides = sides(10), detail = true, rot = { pitch = 90 } }
     end
   end
   spec.extra_tags = role_tags(ctx, role, purpose, sp)
@@ -1182,6 +1194,14 @@ local function place_wall_cover(ctx, sp, spots)
 end
 
 -- Overhead beams across the short axis, flush under the ceiling, clear of lights.
+-- True when a piece whose underside is at y0 over (x, z) leaves a player's headroom (OVERHEAD_HEADROOM) over the walkable
+-- floor below it.
+local OVERHEAD_HEADROOM = 2.4
+local function overhead_clear(x, z, y0)
+  local g = K.ground_point(x, z, y0 - 0.05).y
+  return g == nil or y0 - g >= OVERHEAD_HEADROOM
+end
+
 local function place_overhead(ctx, sp)
   local s, L, st, th, probe = sp.s, sp.L, ctx.st, ctx.theme, sp.probe
   if #th.overhead == 0 or s.sky then return end
@@ -1227,6 +1247,9 @@ local function place_overhead(ctx, sp)
         local px = short_x and (s.x0 + q * 0.5) or along
         local pz = short_x and along or (s.z0 + q * 0.5)
         if not probe:air_exact(px, (y0 + y1) / 2, pz) then ok = false break end
+        -- and a player's headroom over whatever floor it crosses: a ramp or stair rising under it (the ceiling was
+        -- read over the main floor) must not run its top into the beam
+        if not overhead_clear(px, pz, y0) then ok = false break end
       end
     end
     if ok then
@@ -1277,7 +1300,7 @@ local function place_wall_runs(ctx, sp, theme_key)
       while t <= a1 + 1e-6 do
         local px, pz
         if axis == "z" then px, pz = t, at + sign * (v0 + v1) / 2 else px, pz = at + sign * (v0 + v1) / 2, t end
-        if not probe:air_exact(px, y, pz) then ok = false break end
+        if not probe:air_exact(px, y, pz) or not overhead_clear(px, pz, y - dia / 2) then ok = false break end
         t = t + 1.0
       end
       if ok then
@@ -1650,7 +1673,9 @@ end
 -- about 15 m apart (range 15 m, intensity 1.5), and mounts wall lamps on the walls (range 8-12 m, intensity 1.0-2.0).
 local OUTDOOR = {
   per100 = 0.5,   -- fixtures per 100 m² of a room's floor
-  reach = 18,     -- the farthest floor point from its nearest light before an inner post is added (m)
+  reach = 11,     -- the farthest floor point from its nearest light before an inner post is added (m): about half the
+                  -- diagonal of ctf04's 15 m post spacing, so no 16 m stretch of open floor (the craft audit's density
+                  -- cell) is left without a light
   wall_h = 8.0,   -- a wall lamp's light above the floor (m), headroom allowing
   post_off = 1.0, -- a post's distance from the edge it stands along (m)
   corner = 1.5,   -- no fixture closer than this to a corner (m)
@@ -1949,17 +1974,21 @@ local function outdoor_plan(r, o)
   for _, nd in ipairs(L.nodes) do
     if not skip(nd.x, nd.z) then samples[#samples + 1] = { nd.x, nd.y, nd.z } end
   end
-  -- Each sample's distance to its nearest light, kept up to date as fixtures are added.
-  local dn = {}
+  -- Each sample's distance to its nearest light (dn, for the range) and across the floor plan to its nearest light
+  -- (dh, for the reach: a light 8 m up reaches no farther across the floor for its height), kept up to date as
+  -- fixtures are added.
+  local dn, dh = {}, {}
   local function reach_of(f)
     for i = 1, #samples do
       local s = samples[i]
       local dx, dy, dz = f.l[1] - s[1], f.l[2] - s[2], f.l[3] - s[3]
       local q = sqrt(dx * dx + dy * dy + dz * dz)
       if q < dn[i] then dn[i] = q end
+      q = sqrt(dx * dx + dz * dz)
+      if q < dh[i] then dh[i] = q end
     end
   end
-  for i = 1, #samples do dn[i] = math.huge end
+  for i = 1, #samples do dn[i], dh[i] = math.huge, math.huge end
   for _, f in ipairs(plan) do reach_of(f) end
   -- The ways between doorways (one doorway: to the room's centre), kept clear of inner posts.
   local routes = {}
@@ -1988,13 +2017,13 @@ local function outdoor_plan(r, o)
   local inner, cap = 0, n + 8
   while inner < cap do
     local far = 0
-    for i = 1, #samples do if dn[i] > far then far = dn[i] end end
+    for i = 1, #samples do if dh[i] > far then far = dh[i] end end
     if far <= OUTDOOR.reach then break end
     local placed = false
     for _ = 1, 24 do
       local bi, bd = nil, -1
       for i = 1, #samples do
-        if free[i] and dn[i] > bd then bi, bd = i, dn[i] end
+        if free[i] and dh[i] > bd then bi, bd = i, dh[i] end
       end
       if bi == nil or bd < OUTDOOR.reach * 0.6 then break end
       local s = samples[bi]
@@ -2018,16 +2047,122 @@ local function outdoor_plan(r, o)
   return plan, samples, far
 end
 
+-- Stock interiors, read off the stock dm/ctf lightmaps (spatial.lighting over 512 indoor rooms, p25 / p50 / p75):
+-- the shell's luminance 0.30 / 0.39 / 0.46 with a variation (cv) of 0.31 / 0.42 / 0.53 in 60-200 m² rooms and
+-- 0.47 / 0.56 / 0.64 in 200-600 m² halls, walls at 0.68 / 0.77 / 0.95 of the floor, ceilings at 0.57 / 0.87 / 1.11,
+-- upper walls at 0.77 / 0.93 / 1.10 of the lower. Their lights are short (median range 3-6 m, intensity 1.0, all
+-- linear dropoff), 1-2.5 m off a wall and 2-3.5 m above the floor (median): pools and scallops, never an even fill.
+-- A grid of long lights hung under the ceiling read cv 0.07 in a corridor, 0.60 shell luminance in a 130 m² room and
+-- upper walls brighter than the floor in a 10 m hall (upper/lower 1.75). So the kit lights a room as the stock maps
+-- do: lamps on the walls at body height (rooms 9 m across and wider) make the wall scallops and the pools along the
+-- walls; ceiling lights shine down from their fixtures as spot cones, a pool under each with a short glow at the
+-- fixture, so the ceiling stays darker than the floor; under a high ceiling the light hangs lower, and an upper ring
+-- of wall lamps gives the upper walls their own scallops instead of a wash from above. A narrow room keeps point
+-- lights that reach its walls; a corridor gets a row of wide cones. On a calibration bed (7 x 7 x 4, 12 x 11 x 5,
+-- 20 x 17 x 7 and 32 x 26 x 10 m rooms) this reads luminance 0.33-0.48, cv 0.60-0.62, walls 0.72-0.93 of the floor,
+-- ceilings 0.56-0.71, upper walls 0.76-1.10 of the lower, and a corridor at 0.42 with cv 0.60.
+local INDOOR = {
+  pitch = 7,          -- wall lamps every this far along a wall (m)
+  lamp_room = 9,      -- a room narrower than this gets no wall lamps: its ceiling lights reach its walls (m)
+  corner = 1.2,       -- no wall lamp closer than this to a corner (m)
+  door_clear = 1.0,   -- nor this close to a doorway's side (m)
+  lamp_min = 2.2,     -- a wall lamp's light: 0.4 x the headroom plus 0.7 m above the floor, within lamp_min..lamp_max (m)
+  lamp_max = 3.4,
+  lamp_range = 4,     -- its range (m)
+  lamp_out = 0.9,     -- its light this far out from the wall (closer, the scallop is a hot spot) (m)
+  upper = 6.5,        -- headroom from which an upper ring of wall lamps lights the upper walls (m)
+  upper_pitch = 7,    -- its pitch (m)
+  upper_range = 6,    -- its range (m)
+  reach = 1.5,        -- a ceiling light closer than this across to a wall lamp is left out (m)
+  cell = 8,           -- the ceiling lights' grid (m)
+  corridor_pitch = 5, -- a corridor's row: a light every this far (m)
+  hang = 5.5,         -- a ceiling light hangs at most this far above its floor (m)
+  drop_k = 0.72,      -- and at most this share of its headroom (stock lights sit a median 1.5-3 m under the ceiling)
+  glow = 4.5,         -- the short glow under a ceiling fixture (its light shines down or hangs lower) (m)
+  spot_fov = 70,      -- a ceiling light's cone: full inside spot_fov, fading to nothing spot_dropoff degrees wider
+  spot_dropoff = 40,
+  corridor_fov = 130, -- a corridor's cone, wide enough to light its walls
+  corridor_k = 2.2,   -- a corridor light's range: corridor_k x its height over the floor (at least range_min)
+  range_k = 1.8,      -- a ceiling light's range: range_k x its height over the floor, within range_min..range_max (m)
+  range_min = 5,
+  range_max = 9,
+}
+
+-- The wall lamps of the indoor plan over one box r {x0, z0, x1, z1, y0, y1, floor}: stations every 0.25 m along its
+-- sides (or its outline's), one lamp near each pitch point where a wall stands within 1 m at lamp height, clear of
+-- corners, doorways and solids. o: {after, height, skip(x, z), outline, pitch, upper}. Returns {wx, wz, nx, nz, ly, gy,
+-- l = {x, y, z}} entries (the light lamp_out from the wall, in front of its fixture).
+local function indoor_wall_plan(r, o)
+  local probe = P.shared()
+  local function floor_ok(g) return g ~= nil and g >= r.y0 - 0.5 and g <= r.y1 - 2.2 end
+  local sides = o.outline and outline_sides(o.outline) or {
+    { r.x0, r.z0, 1, 0, 0, 1, r.x1 - r.x0 }, { r.x1, r.z0, 0, 1, -1, 0, r.z1 - r.z0 },
+    { r.x1, r.z1, -1, 0, 0, -1, r.x1 - r.x0 }, { r.x0, r.z1, 0, -1, 1, 0, r.z1 - r.z0 },
+  }
+  local out = {}
+  local function station(s, u, upper)
+    local len = s[7]
+    if u < INDOOR.corner or u > len - INDOOR.corner then return nil end
+    local nx, nz = s[5], s[6]
+    local qx, qz = s[1] + s[3] * u + nx * 0.3, s[2] + s[4] * u + nz * 0.3
+    if o.skip and o.skip(qx, qz) then return nil end
+    local g = K.ground_point(qx, qz, r.y1 - 0.05).y
+    if not floor_ok(g) then return nil end
+    local c = K.ceiling_point(qx, qz, g + 0.5)
+    if c == nil or c > r.y1 + 0.5 then c = r.y1 end
+    local hh = c - g
+    if hh < 3.0 or (upper and hh < INDOOR.upper) then return nil end
+    -- a doorway (no wall at body height) beside the spot
+    for _, du in ipairs({ -INDOOR.door_clear, 0, INDOOR.door_clear }) do
+      local px, pz = qx + s[3] * du, qz + s[4] * du
+      if probe:wall_distance(px, g + 1.2, pz, -nx, -nz, 1.5) >= 1.5 then return nil end
+    end
+    local lh = upper and (0.62 * hh) or (o.height or min(INDOOR.lamp_max, max(INDOOR.lamp_min, 0.4 * hh + 0.7)))
+    local dw = probe:wall_distance(qx, g + lh, qz, -nx, -nz, 1.0)
+    if dw >= 1.0 then return nil end
+    -- nor under an opening higher up the wall (a window, an upper doorway): its fixture would stand in it
+    if lh + 0.9 < hh and probe:wall_distance(qx, g + lh + 0.9, qz, -nx, -nz, 1.0) >= 1.0 then return nil end
+    local wx, wz = qx - nx * dw, qz - nz * dw
+    local lx, lz = wx + nx * INDOOR.lamp_out, wz + nz * INDOOR.lamp_out
+    if K.solid_near(lx, g + lh, lz, 0.2, o.after) then return nil end
+    -- the fixture itself (on the wall, under the light) clear of anything standing against the wall there
+    if K.solid_near(wx + nx * 0.15, g + lh - 0.6, wz + nz * 0.15, 0.12, o.after) then return nil end
+    return { wx = wx, wz = wz, nx = nx, nz = nz, ly = g + lh, gy = g, upper = upper, l = { lx, g + lh, lz } }
+  end
+  for _, s in ipairs(sides) do
+    for _, upper in ipairs({ false, true }) do
+      local pitch = upper and INDOOR.upper_pitch or (o.pitch or INDOOR.pitch)
+      local len = s[7]
+      if len >= 2 * INDOOR.corner + 0.5 and (not upper or o.upper ~= false) then
+        local k = max(1, floor(len / pitch + 0.5))
+        for j = 1, k do
+          local u0 = (j - 0.5) * len / k
+          local hit = nil
+          -- the station nearest the pitch point, within a quarter pitch of it
+          for step = 0, floor(pitch / 4 / 0.25) do
+            for _, sg in ipairs(step == 0 and { 1 } or { -1, 1 }) do
+              if hit == nil then hit = station(s, u0 + sg * step * 0.25, upper) end
+            end
+            if hit then break end
+          end
+          if hit then out[#out + 1] = hit end
+        end
+      end
+    end
+  end
+  return out
+end
+
 -- ---------------------------------------------------------------------------------------------
 -- kit.light_room (v3): lights under visible fixtures; outdoors on the edges.
 -- ---------------------------------------------------------------------------------------------
 
----@kit kit.light_room{room, spacing?, color?, range?, height?, name?, fixture?, theme?} → object[] — Lights over a room or corridor record, each with a visible fixture. Indoors a room gets a grid sized from its floor area and headroom (about 2.2 lights per 100 m² up to 5 m of headroom, easing to 1.8 in tall halls; never under 1.7 — DESIGN-QUALITY-SPEC §a.3, 1.7–4.5) and a corridor one row, a light every 4 m, along every leg of a kit.corridor{path = …}; each light hangs just under a ceiling fixture (a stock clutter light when the game tables are loaded, else a small full-bright detail lamp) attached to the ceiling measured over its spot. A room open to the sky is lit as the stock outdoor maps are: fewer, stronger lights (about 0.5 per 100 m², range and intensity raised so the floor gets at least 90 % of the light a ceiling grid would give it) on its edges — a lamp on the wall where a wall stands at lamp height, a lamp post beside each doorway and along open edges (a stock post when the tables are loaded and the headroom allows, else a detail post with a full-bright head) — and a post inside the room only where floor would be more than 18 m from every light, never on the straight way between two doorways (a record carrying its plan outline as points, as kit.trace's regions do, is lit as one space along that outline); each fixture also gets a short 5 m glow light (on the wall under a wall lamp, at a post's foot), as the stock maps light their outdoor fixtures. Raised floors, ramps and lowered ceilings move every fixture with them; a light never goes inside a solid (it moves to a free spot, or is skipped with a warning). The fixtures are in the returned list's fixtures field (outdoors the glow lights in its glows field).
+---@kit kit.light_room{room, spacing?, color?, range?, height?, name?, fixture?, theme?} → object[] — Lights over a room or corridor record, each with a visible fixture. Indoors a room is lit as the stock interiors are (calibrated on their lightmaps with spatial.lighting: pools and wall scallops, ceilings darker than floors, not an even fill): lamps on its walls at body height every 7 m (rooms 9 m across and wider, clear of corners and doorways; an upper ring every 7 m in rooms with 6.5 m of headroom or more) and ceiling fixtures on an 8 m grid whose lights shine down as spot cones (a pool on the floor and a short glow at the fixture; under a high ceiling the light hangs at most 5.5 m over the floor); a narrower room gets point lights under its fixtures that reach its walls, and a corridor one row of wide downlight cones, one every 5 m, along every leg of a kit.corridor{path = …}; each ceiling light sits under a fixture (a stock clutter light when the game tables are loaded, else a small full-bright detail lamp) attached to the ceiling measured over its spot, each wall lamp in front of a stock wall lamp (else a detail bracket). A given spacing lays a plain grid of point lights at that spacing instead. A room open to the sky is lit as the stock outdoor maps are: fewer, stronger lights (about 0.5 per 100 m², range and intensity raised so the floor gets at least 90 % of the light a ceiling grid would give it) on its edges — a lamp on the wall where a wall stands at lamp height, a lamp post beside each doorway and along open edges (a stock post when the tables are loaded and the headroom allows, else a detail post with a full-bright head) — and a post inside the room only where floor would be more than 11 m from every light, never on the straight way between two doorways (a record carrying its plan outline as points, as kit.trace's regions do, is lit as one space along that outline); each fixture also gets a short 5 m glow light (on the wall under a wall lamp, at a post's foot), as the stock maps light their outdoor fixtures. Raised floors, ramps and lowered ceilings move every fixture with them; a light never goes inside a solid (it moves to a free spot, or is skipped with a warning). The fixtures are in the returned list's fixtures field (outdoors the glow lights in its glows field).
 ---@opt room: record — Required: the room or corridor record to light (min/max box; its air brush decides which solids stand in it).
----@opt spacing: number = from the floor area and headroom; 4 along a corridor — Grid cell size in metres (one light per cell); giving it overrides the area rule (open to the sky: the distance between fixtures along the edges).
+---@opt spacing: number = the stock plan (wall lamps every 7 m, ceiling lights on an 8 m grid); 5 along a corridor — Grid cell size in metres (one light per cell); giving it lays the plain grid of point lights under the ceiling instead (open to the sky: the distance between fixtures along the edges).
 ---@opt color: {r, g, b} = the theme's colour, else kit.defaults.light_color — Light colour, 0-255 per channel.
----@opt range: number = reaches the cell's floor corners (at least kit.defaults.light_range_min); open to the sky: 1.25-1.8 × the farthest floor from its nearest light — Light range in metres.
----@opt height: number = just under the fixture (fixture = false: 3/4 of the headroom, at most 0.5 m below the ceiling) — Height above the floor under each light, metres (outdoors it sets the wall lamps' height and sizes detail lamp posts instead of the stock one).
+---@opt range: number = wall lamps 4 m (upper ring 6 m); ceiling lights 1.8 × their height over the floor (5-9 m), a narrow room's 3/4 of its cell's diagonal; with spacing given, reaches the cell's floor corners (at least kit.defaults.light_range_min); open to the sky: 1.25-1.8 × the farthest floor from its nearest light — Light range in metres (giving it also keeps the ceiling lights point lights).
+---@opt height: number = just under the fixture, at most 0.72 of the headroom and 5.5 m in the stock plan and corridors (fixture = false: 3/4 of the headroom, at most 0.5 m below the ceiling); wall lamps 0.4 × the headroom + 0.7 m (2.2-3.4 m) — Height above the floor under each light, metres (outdoors it sets the wall lamps' height and sizes detail lamp posts instead of the stock one).
 ---@opt name: string = the room's name — Prefix of the lights' names (<name>_light<i>) and their kit.name tag.
 ---@opt fixture: boolean|string = true — true: a fixture per light; "brush": always the detail lamp (outdoors: detail lamps and posts); a clutter class name: that class (indoors); false: bare lights.
 ---@opt theme: string = none — A kit.dress theme: its fixture classes and light colour.
@@ -2056,7 +2191,7 @@ function kit.light_room(t)
   end
   local w, d, h = r.x1 - r.x0, r.z1 - r.z0, r.y1 - r.floor
   local corridor = (t.room.kind == "corridor") or min(w, d) <= 6
-  local spacing = K.positive(api, "spacing", t.spacing, corridor and 4 or KIT.defaults.light_spacing)
+  local spacing = K.positive(api, "spacing", t.spacing, corridor and INDOOR.corridor_pitch or KIT.defaults.light_spacing)
   local nx = max(1, floor(w / spacing + 0.5))
   local nz = max(1, floor(d / spacing + 0.5))
   -- A room: about 2.2 lights per 100 m² up to 5 m of headroom, easing to 1.8 in tall halls (lights hang higher and
@@ -2222,13 +2357,47 @@ function kit.light_room(t)
     return hh - drop
   end
 
-  -- The boxes to light: the room, or each leg of a multi-leg corridor (one row, a light every 4 m; a
+  -- The stock plan (a room lit by the area rule): lamps on its walls first (rooms INDOOR.lamp_room across or wider),
+  -- then ceiling lights on the INDOOR.cell grid, none right beside a wall lamp. A given spacing keeps the plain grid; a
+  -- corridor keeps its row (of downlights).
+  local stock_plan = not corridor and t.spacing == nil and legs == nil
+  local outline = nil
+  if stock_plan and type(t.room.points) == "table" and #t.room.points >= 3 then
+    outline = {}
+    for i, q in ipairs(t.room.points) do
+      local x, z = type(q) == "table" and tonumber(q[1]) or nil, type(q) == "table" and tonumber(q[2]) or nil
+      if x == nil or z == nil then outline = nil break end
+      outline[i] = { x, z }
+    end
+  end
+  local lamps = {}
+  local small = false
+  if stock_plan then
+    local stock_lamp = fixture ~= false and fixture ~= "brush" and classes ~= nil and classes[WALL_LAMP.class] ~= nil
+    small = min(r.x1 - r.x0, r.z1 - r.z0) < INDOOR.lamp_room
+    for _, f in ipairs(small and {} or indoor_wall_plan(r, { after = after, height = height_opt, outline = outline })) do
+      local i = #lights + 1
+      local lx, ly, lz, fx = f.l[1], f.l[2], f.l[3], {}
+      if fixture ~= false then
+        fx = select(4, emit_wall_lamp("light_room", name, i, f.wx, f.wz, f.nx, f.nz, f.ly, stock_lamp))
+      end
+      lights[i] = level.place{ kind = "light", name = name .. "_light" .. i, pos = { lx, ly, lz },
+        props = { color = color, size_range = range_opt or (f.upper and INDOOR.upper_range or INDOOR.lamp_range) },
+        tags = K.tags_for("light_room", name) }
+      lights[i]:tag("kit.part", f.upper and "upper_wall_lamp" or "wall_lamp")
+      for _, h in ipairs(fx) do fixtures[#fixtures + 1] = h end
+      if not f.upper then lamps[#lamps + 1] = { lx, lz } end
+    end
+    nx = max(1, floor((r.x1 - r.x0) / INDOOR.cell + 0.5))
+    nz = max(1, floor((r.z1 - r.z0) / INDOOR.cell + 0.5))
+  end
+  -- The boxes to light: the room, or each leg of a multi-leg corridor (one row, a light every INDOOR.corridor_pitch; a
   -- cell whose centre lies in an earlier leg, the shared corner, is skipped).
   local boxes = {}
   if legs then
     for _, g in ipairs(legs) do
       local gw, gd = g.x1 - g.x0, g.z1 - g.z0
-      local gs = t.spacing ~= nil and spacing or 4
+      local gs = t.spacing ~= nil and spacing or INDOOR.corridor_pitch
       local gx, gz = max(1, floor(gw / gs + 0.5)), max(1, floor(gd / gs + 0.5))
       if gw >= gd then gz = 1 else gx = 1 end
       boxes[#boxes + 1] = { b = g, nx = gx, nz = gz }
@@ -2243,7 +2412,9 @@ function kit.light_room(t)
   local cw, cd = (r.x1 - r.x0) / nx, (r.z1 - r.z0) / nz
   local rcx, rcz = (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2
   local wall = min(clearance, cw / 2, cd / 2)
-  local range = range_opt or max(KIT.defaults.light_range_min, 0.9 * sqrt(cw * cw + cd * cd + bh * bh))
+  -- A corridor's row: each light reaches its neighbours' pools and the walls beside it, no further (a long range
+  -- washes a corridor even: cv 0.07 against the stock corridors' 0.3-0.5).
+  local range = range_opt or ((not stock_plan and not corridor) and max(KIT.defaults.light_range_min, 0.9 * sqrt(cw * cw + cd * cd + bh * bh))) or nil
   local y = floor0 + light_height(bh)
   for iz = 1, nz do
     for ix = 1, nx do
@@ -2256,17 +2427,35 @@ function kit.light_room(t)
         if mx >= o.x0 and mx <= o.x1 and mz >= o.z0 and mz <= o.z1 then shared = true end
       end
       local px, pz = nil, nil
+      -- The cell's spot: its centre, or in a traced outline the point of the outline nearest it inside the cell (a
+      -- narrow or slanted outline leaves most cell centres outside it; none inside leaves the cell to its neighbours).
+      local mx, mz = x0 + cw / 2, z0 + cd / 2
+      if stock_plan and outline ~= nil and not in_outline(outline, mx, mz) then
+        local best = nil
+        for sx = x0 + 0.5, x1 - 0.5, 1 do
+          for sz = z0 + 0.5, z1 - 0.5, 1 do
+            local dd = (sx - mx) ^ 2 + (sz - mz) ^ 2
+            if in_outline(outline, sx, sz) and (best == nil or dd < best[3] - 1e-9) then best = { sx, sz, dd } end
+          end
+        end
+        if best then mx, mz = best[1], best[2] else shared = true end
+      end
+      if stock_plan and not shared then
+        for _, q in ipairs(lamps) do
+          if (q[1] - mx) ^ 2 + (q[2] - mz) ^ 2 < INDOOR.reach * INDOOR.reach then shared = true break end
+        end
+      end
       -- The light height over the cell's own floor and under its own ceiling (a platform, a ramp or a lowered
-      -- ceiling over the cell moves it), measured at the cell centre.
+      -- ceiling over the cell moves it), measured at the cell's spot.
       local cy0 = y
       if not shared then
-        local g0 = K.ground_point(x0 + cw / 2, z0 + cd / 2, r.y1 - 0.05)
+        local g0 = K.ground_point(mx, mz, r.y1 - 0.05)
         if g0.y ~= nil and g0.y >= r.y0 - 0.5 and g0.y <= r.y1 - 2 then
-          local c0 = K.ceiling_point(x0 + cw / 2, z0 + cd / 2, g0.y + 0.5)
+          local c0 = K.ceiling_point(mx, mz, g0.y + 0.5)
           if c0 == nil or c0 > r.y1 + 0.5 then c0 = r.y1 end
           if c0 - g0.y >= 2.2 then cy0 = g0.y + light_height(c0 - g0.y) end
         end
-        px, pz = K.free_spot(x0 + cw / 2, cy0, z0 + cd / 2,
+        px, pz = K.free_spot(mx, cy0, mz,
           max(x0, r.x0 + wall), min(x1, r.x1 - wall), max(z0, r.z0 + wall), min(z1, r.z1 - wall),
           rcx, rcz, clearance, after)
       end
@@ -2284,8 +2473,15 @@ function kit.light_room(t)
       end
       -- The light and its fixture, clear of solids.
       local ly = nil
+      local hung = false
       if px ~= nil then
         ly = (fixture ~= false and height_opt == nil) and (cy - drop) or (gy + light_height(cy - gy))
+        -- The stock plan hangs a light under a high ceiling no higher than INDOOR.hang over its floor: lit from the
+        -- ceiling, a tall hall's upper walls wash brighter than its floor.
+        if (stock_plan or corridor) and height_opt == nil and fixture ~= false then
+          local want = min(INDOOR.hang, INDOOR.drop_k * (cy - gy))
+          if ly - gy > want + 0.05 then ly, hung = gy + want, true end
+        end
         if ly <= gy + 0.5 or K.solid_near(px, ly, pz, 0.2, after) then why, px = "is filled with solid at its light", nil end
       end
       if shared then
@@ -2295,12 +2491,28 @@ function kit.light_room(t)
           ", so it gets no light.")
       else
         local i = #lights + 1
+        local rg = range or (small and max(INDOOR.range_min, 0.75 * sqrt(cw * cw + cd * cd + (ly - gy) ^ 2)))
+          or (corridor and min(INDOOR.range_max, max(INDOOR.range_min, INDOOR.corridor_k * (ly - gy))))
+          or min(INDOOR.range_max, max(INDOOR.range_min, INDOOR.range_k * (ly - gy)))
+        -- The stock plan's ceiling lights shine down from their fixtures (a spot cone): a pool on the floor under a
+        -- darker ceiling, as a shaded lamp throws it. Intensity at max range 0: the linear falloff of every stock light
+        -- (a new light's 1.0 keeps a spot at full strength out to its range).
+        local spot = ((stock_plan and not small) or corridor) and fixture ~= false and range_opt == nil
+        local fov = corridor and INDOOR.corridor_fov or INDOOR.spot_fov
         lights[i] = level.place{
           kind = "light", name = name .. "_light" .. i,
-          pos = { px, ly, pz },
-          props = { color = color, size_range = range },
+          pos = { px, ly, pz }, rot = spot and { yaw = 0, pitch = -90 } or nil,
+          props = spot and { color = color, size_range = rg, type = "Spot", spot_fov = fov, spot_dropoff = INDOOR.spot_dropoff, intensity_at_max = 0 }
+            or { color = color, size_range = rg },
           tags = K.tags_for("light_room", name),
         }
+        if (spot or (hung and not corridor)) and fixture ~= false then
+          -- the fixture's own glow under the high ceiling (the stock maps pair a short light at a fixture with the
+          -- light that reaches the floor)
+          local gl = level.place{ kind = "light", name = name .. "_glow" .. i, pos = { px, cy - drop, pz },
+            props = { color = color, size_range = min(INDOOR.glow, 0.5 * (cy - gy)) }, tags = K.tags_for("light_room", name) }
+          gl:tag("kit.part", "glow")
+        end
         if fixture ~= false then
           local f = nil
           if fclass then

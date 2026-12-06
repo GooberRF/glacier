@@ -24,7 +24,7 @@ Thanks for helping. Glacier is a level editor for Red Faction (2001). Bug report
 - **Lua and MCP parity:** a new document-editing feature comes with its Lua API, and its MCP tool where one applies. Otherwise, say in the pull request why it is UI-only.
 
 ## Testing
-Run the tier that matches your change, as set out in [docs/internal/TESTING-PROTOCOL.md](docs/internal/TESTING-PROTOCOL.md).
+Run the tier that matches your change:
 - **Every change:** the build, plus the Core fast tier: `dotnet test tests/Ged.Core.Tests --filter "Category!=Perf&Category!=DeepGate"`.
 - **`src/Ged.Core`, compiler, lighting or serialization changes:** the full Core pass, `--filter "Category!=Perf"`.
 - **Rendering, UI, CLI or MCP changes:** the matching test project (`Ged.Rendering.Tests`, `Ged.App.Tests`, `Ged.Automation.Tests`) with `--filter "Category!=Perf"`.
@@ -40,7 +40,7 @@ Update these in the same pull request as the change.
 
 ## Pull requests
 - **The description:** a few sentences on what changed, why, and how it was tested. No file-by-file list, and no claims you haven't checked.
-- **Review:** expect review comments. Several rounds are normal and say nothing about the quality of your work.
+- **Review:** changes are reviewed against "Review before merge" in [AGENTS.md](AGENTS.md). Expect review comments; several rounds are normal and say nothing about the quality of your work.
 
 ## AI-assisted contributions
 Use of AI tools is welcome, and [AGENTS.md](AGENTS.md) is written for them. You are responsible for what you submit:

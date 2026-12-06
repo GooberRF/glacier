@@ -60,6 +60,15 @@ public sealed class ScriptGed
         throw new ScriptApiException(text, string.IsNullOrWhiteSpace(hint) ? null : hint);
     }
 
+    /// <summary>
+    /// Lua: <c>ged.clock()</c> — seconds (a float) of wall-clock time since the run started, from a monotonic clock
+    /// (the sandbox has no <c>os</c> library, so <c>os.clock</c> is unavailable). Host operations such as
+    /// <c>ops.build</c> count, so the difference of two readings times any part of a script.
+    /// </summary>
+    [ScriptDoc("Seconds (a float) since the run started, from a monotonic wall clock (host operations count); time a step as ged.clock() - t0. The sandbox has no os.clock.",
+        Example = "local t0 = ged.clock() ops.build() log.info(string.format(\"build: %.2f s\", ged.clock() - t0))", Since = 2)]
+    public double Clock() => _ctx.RunElapsed.TotalSeconds;
+
     /// <summary>Lua: <c>ged.vec(x, y, z)</c> — constructs a position vector.</summary>
     [ScriptDoc("Constructs a vec in metres (x right, y up, z forward). Returns the vec.", Example = "local p = ged.vec(0, 2, 8)")]
     public Vec3 Vec(double x, double y, double z) => new((float)x, (float)y, (float)z);

@@ -81,7 +81,7 @@ public sealed class ScriptOptionDocsTests
         (ScriptRunResult r, _) = ScriptTestFixture.Run(LevelTemplates.CreateNew(KitTestHarness.FixedDate),
             "local info = ged.describe('level')\n" +
             "for _, m in ipairs(info.members) do\n" +
-            "  if m.name == 'brush' then\n" +
+            "  if m.name == 'brush' and m.options and #m.options > 0 then -- level.brush{...}, not the level.brush(uid) lookup\n" +
             "    local out = {}\n" +
             "    for _, o in ipairs(m.options) do out[#out + 1] = o.name .. ':' .. o.type .. '=' .. o.default end\n" +
             "    return table.concat(out, ';') .. '\\n##\\n' .. info.text\n" +

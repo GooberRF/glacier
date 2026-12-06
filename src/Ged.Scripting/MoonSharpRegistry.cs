@@ -37,6 +37,7 @@ internal static class MoonSharpRegistry
 
             // Element handles + queries + result records + globals + the Vec3 value type.
             RegisterSnake<Vec3>();
+            IndexVec3();
             RegisterSnake<ScriptGed>();
             RegisterSnake<ScriptLevel>();
             RegisterSnake<ScriptSelection>();
@@ -138,6 +139,19 @@ internal static class MoonSharpRegistry
             {
                 std.AddMember(snake, member.Value);
             }
+        }
+    }
+
+    /// <summary>
+    /// A vec also reads as a list: <c>v[1]</c>, <c>v[2]</c>, <c>v[3]</c> are x, y, z and <c>#v</c> is 3, so a point
+    /// from a Lua result (a vec) and the same point in JSON output (an [x, y, z] array) are read the same way.
+    /// </summary>
+    private static void IndexVec3()
+    {
+        if (UserData.GetDescriptorForType<Vec3>(false) is StandardUserDataDescriptor std)
+        {
+            UserData.UnregisterType<Vec3>();
+            UserData.RegisterType<Vec3>(new IndexableVec3Descriptor(std));
         }
     }
 
@@ -260,6 +274,49 @@ internal static class MoonSharpRegistry
             $"Table arguments may hold numbers, booleans, strings, tables and handles (found a {v.Type.ToString().ToLowerInvariant()}).",
             "Pass functions as direct arguments, not inside an option table. To read a module's documentation, describe it by name, e.g. ged.describe(\"kit\")."),
     };
+}
+
+/// <summary>
+/// The vec descriptor: the standard one (x, y, z and the snake_case members) plus list-style reads — a number key 1, 2
+/// or 3 gives x, y or z (any other number gives nil, as a table would) and <c>#v</c> is 3.
+/// </summary>
+internal sealed class IndexableVec3Descriptor : IUserDataDescriptor
+{
+    private readonly IUserDataDescriptor _inner;
+
+    internal IndexableVec3Descriptor(IUserDataDescriptor inner) => _inner = inner;
+
+    public string Name => _inner.Name;
+
+    public Type Type => _inner.Type;
+
+    public DynValue Index(Script script, object obj, DynValue index, bool isDirectIndexing)
+    {
+        if (index.Type == DataType.Number && obj is Vec3 v)
+        {
+            return index.Number switch
+            {
+                1 => DynValue.NewNumber(v.X),
+                2 => DynValue.NewNumber(v.Y),
+                3 => DynValue.NewNumber(v.Z),
+                _ => DynValue.Nil,
+            };
+        }
+
+        return _inner.Index(script, obj, index, isDirectIndexing);
+    }
+
+    public bool SetIndex(Script script, object obj, DynValue index, DynValue value, bool isDirectIndexing) =>
+        _inner.SetIndex(script, obj, index, value, isDirectIndexing);
+
+    public string AsString(object obj) => _inner.AsString(obj);
+
+    public DynValue MetaIndex(Script script, object obj, string metaname) =>
+        metaname == "__len"
+            ? DynValue.NewCallback((_, _) => DynValue.NewNumber(3), "__len")
+            : _inner.MetaIndex(script, obj, metaname);
+
+    public bool IsTypeCompatible(Type type, object obj) => _inner.IsTypeCompatible(type, obj);
 }
 
 /// <summary>The <c>ged.try</c> member: a function value that runs <see cref="MoonSharpSession.Try"/> (counted like a facade call).</summary>

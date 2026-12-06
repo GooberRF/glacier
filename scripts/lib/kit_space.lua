@@ -168,7 +168,43 @@ local function convex_pieces(p)
         end
       end
     end
-    if not found then return nil end
+    if not found then
+      -- A weakly simple outline (a corner welded onto another corner or onto a wall of the same outline, a zero-width
+      -- spike): drop a corner that encloses no area, else clip an ear that only touches other corners on its boundary.
+      for k = 1, #idx do
+        local a, b, c = p[idx[(k - 2) % #idx + 1]], p[idx[k]], p[idx[k % #idx + 1]]
+        if math.abs(cross2(a, b, c)) <= 1e-9 then
+          table.remove(idx, k)
+          found = true
+          break
+        end
+      end
+      if not found then
+        local function same(q, r) return math.abs(q[1] - r[1]) + math.abs(q[2] - r[2]) <= 1e-9 end
+        for k = 1, #idx do
+          local i0, i1, i2 = idx[(k - 2) % #idx + 1], idx[k], idx[k % #idx + 1]
+          local a, b, c = p[i0], p[i1], p[i2]
+          if cross2(a, b, c) > 1e-9 then
+            local ear = true
+            for _, j in ipairs(idx) do
+              local q = p[j]
+              if j ~= i0 and j ~= i1 and j ~= i2 and not same(q, a) and not same(q, b) and not same(q, c) then
+                local u, v, w = cross2(a, b, q), cross2(b, c, q), cross2(c, a, q)
+                local on_diagonal = math.abs(w) <= 1e-9 and (q[1] - c[1]) * (a[1] - q[1]) + (q[2] - c[2]) * (a[2] - q[2]) > 0
+                if (u > 1e-9 and v > 1e-9 and w > 1e-9) or (on_diagonal and u >= -1e-9 and v >= -1e-9) then ear = false break end
+              end
+            end
+            if ear then
+              tris[#tris + 1] = { i0, i1, i2 }
+              table.remove(idx, k)
+              found = true
+              break
+            end
+          end
+        end
+      end
+      if not found then return nil end
+    end
   end
   tris[#tris + 1] = { idx[1], idx[2], idx[3] }
   -- Merge pieces across shared diagonals while the union stays convex.
@@ -1334,7 +1370,6 @@ archetype("arena", "indoor", 32, 32, 26, 26,
     lbox(c, "block", -5, 0, -5, 5, 3, 5, c.tx({}))
     lbox(c, "tunnel", -5.5, 0, -1.5, 5.5, 2.5, 1.5, c.tx({ air = true }))
     c.add("ramp_s", kit.ramp(c.tx{ name = c.n("ramp_s"), pos = F.p(0, 0, -11), dir = F.d("+z"), rise = 3, run = 6, width = 3, group = false }))
-    c.add("ramp_n", kit.ramp(c.tx{ name = c.n("ramp_n"), pos = F.p(0, 0, 11), dir = F.d("-z"), rise = 3, run = 6, width = 3, group = false }))
     local q = w / 2 - 7
     for i, s in ipairs({ { -q, -q }, { q, -q }, { q, q }, { -q, q } }) do
       local p = F.p(s[1], 0, s[2])

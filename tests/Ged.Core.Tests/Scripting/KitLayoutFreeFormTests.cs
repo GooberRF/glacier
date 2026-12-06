@@ -132,8 +132,11 @@ public sealed class KitLayoutFreeFormTests
     {
         const string build = "\nlocal V = kit.check_layout{ graph = g }\nlocal e = 0 for _, v in ipairs(V) do if v.severity == 'error' then e = e + 1 end end\n" +
             // (the zones' and links' own brushes: the detail pass reads the built world, where the turned build's sky box and
-            // neighbours stand elsewhere, so its parts are compared by the detail tests, not brush for brush here)
-            "local rep = kit.build_layout{ graph = g, name = 'L', detail = false }\nreturn e .. '|' .. level.all_brushes().count .. '|' .. rep.spawns";
+            // neighbours stand elsewhere, so its parts are compared by the detail tests, not brush for brush here; the lamp
+            // fixtures likewise, as kit.light_room lays its ceiling grid on the world axes)
+            "local rep = kit.build_layout{ graph = g, name = 'L', detail = false }\n" +
+            "level.brushes_tagged('kit.part', 'fixture'):delete()\n" +
+            "return e .. '|' .. level.all_brushes().count .. '|' .. rep.spawns";
         (EditorDocument flat, ScriptRunResult rf) = Run(TurnedDm(0) + build);
         (EditorDocument turned, ScriptRunResult rt) = Run(TurnedDm(30) + build);
         _out.WriteLine($"rot 0: {rf.ReturnValue}; rot 30: {rt.ReturnValue}");

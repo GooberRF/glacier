@@ -191,6 +191,7 @@ public static partial class ScriptOptionSets
         new("sides", "integer", "8", "Cave only: points per ring (6 to 14)."),
         new("segments", "integer", "from spacing and the climb", "Segments per leg (give segments or spacing)."),
         new("spacing", "number", "max(3, radius) (cave) / width / 2 (canyon)", "Target distance between stations, metres."),
+        new("landings", "string", "\"turns\"", "\"turns\": a climbing leg keeps a level landing at every turn. \"auto\": a turn between legs climbing the same way keeps the grade (a twisted floor, as a spiral ramp's); landings stay where the climb levels out or reverses, or the turn cannot fold cleanly."),
         new("seed", "integer", "1", BuilderSeed),
         new("min_clear_width", "number", "1.8", LimitClear),
         new("min_headroom", "number", "2", LimitHeadroom),

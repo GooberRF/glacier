@@ -118,6 +118,11 @@ kit.defaults = {
   organic_budget = 14000,
   organic_view = 5,
   organic_far = 3,
+  -- The detail budget: the kit's round and repeated detail (cylinder sides, pipe flanges and brackets, railing posts
+  -- and balusters) keeps full detail near the floor below it, is cut 2x coarser from 2 m + organic_view over that floor
+  -- and 3x from 8 m higher, and level-wide 2x once the level's surface estimate (half the faces of all its brushes)
+  -- reaches detail_budget, 3x from 1.3 x it (Alpine RED's cap is 32,767). nil or false = full detail everywhere.
+  detail_budget = 24000,
 }
 
 -- Hard limits the kit enforces (not tunables).
@@ -137,6 +142,33 @@ kit.limits = {
 -- ---------------------------------------------------------------------------------------------
 
 local EPS = 1e-4
+
+-- The detail budget (kit.defaults.detail_budget): how much coarser the kit cuts round and repeated detail at world
+-- point (x, y, z): 1 (full), 2 or 3. From its height over the floor below (2 m + organic_view: 2, 8 m higher: 3) and
+-- the level's pressure (its surface estimate, half the faces of all its brushes, against detail_budget: 2, from 1.3 x
+-- it: 3). pressure_only skips the height reading (pieces that stand on the floor).
+local function detail_coarse(x, y, z, pressure_only)
+  local budget = kit.defaults.detail_budget
+  if type(budget) ~= "number" or budget <= 0 then return 1 end
+  local est = ged.import("kit_core"):level_faces() * 0.5
+  local c = est >= 1.3 * budget and 3 or (est >= budget and 2 or 1)
+  if c >= 3 or pressure_only then return c end
+  local view = 2 + (kit.defaults.organic_view or 5)
+  local pr = ged.import("kit_probe").shared()
+  local h, d = 24, 0.1
+  while d <= view + 8 do
+    if not pr:air_exact(x, y - d, z) then h = d break end
+    d = d + 0.5
+  end
+  return math.max(c, h >= view + 8 and 3 or (h >= view and 2 or 1))
+end
+
+-- The sides of a round piece of n sides at coarsening c: n, about 3/4 of it (c = 2), about half (c = 3); even, at least 6.
+local function sides_for(n, c)
+  if c <= 1 or n <= 6 then return n end
+  local k = c >= 3 and 0.55 or 0.75
+  return math.max(6, 2 * math.floor(n * k / 2 + 0.5))
+end
 
 local counters = {}
 
@@ -997,7 +1029,7 @@ end
 ---@opt height: number — Required: pillar height in metres.
 ---@opt size: number = kit.defaults.pillar_size (1) — Side (box) or diameter (cylinder) in metres.
 ---@opt shape: string = "box" — "box" or "cylinder".
----@opt sides: integer = 12 — Cylinder segments (cylinder only).
+---@opt sides: integer = 12 (fewer when the level nears its surface budget, kit.defaults.detail_budget) — Cylinder segments (cylinder only).
 ---@opt detail: boolean = false — Make the pillars detail.
 ---@opt group: boolean = true — Group the pillars under the row's name.
 ---@opt texture: string = kit.defaults.texture (nil: textures below) — One texture for every face.
@@ -1020,11 +1052,13 @@ function kit.pillar_row(t)
   local detail = boolean(api, "detail", t.detail, false)
 
   local brushes = {}
+  -- (the default sides follow the detail budget's level-wide pressure; given sides are kept)
+  local sides = shape == "cylinder" and (t.sides or sides_for(12, detail_coarse(fx, fy, fz, true))) or nil
   for i = 1, count do
     local f = count == 1 and 0 or (i - 1) / (count - 1)
     local px, py, pz = fx + (tx - fx) * f, fy + (ty - fy) * f, fz + (tz - fz) * f
     local spec = { shape = shape, pos = { px, py + height / 2, pz }, size = { size, height, size }, detail = detail }
-    if shape == "cylinder" then spec.sides = t.sides or 12 end
+    if shape == "cylinder" then spec.sides = sides end
     brushes[i] = emit("pillar_row", name, "pillar" .. i, spec, texture, textures)
   end
   local group = group_if_many(name, brushes, boolean(api, "group", t.group, true))
@@ -1111,7 +1145,7 @@ end
 ---@opt name: string = sky_room<n> — Names the sky box (tags) and its effect (<name>_effect).
 ---@opt pos: vec = 64 m beyond the level's +X edge — The floor point of the sky box; keep it out of the play space.
 ---@opt size: vec = {6, 6, 6} — Interior size of the sky box in metres.
----@opt texture: string = kit.defaults.sky_texture — The sky texture on every face of the box.
+---@opt texture: string|table = kit.defaults.sky_texture — The sky texture on every face of the box, or a ref.match_sky result (its best match's texture).
 ---@opt open: record[] — Rooms or corridors whose ceilings show the sky: their up-facing air faces get show_sky and the sky texture (as kit.road, kit.canyon and kit.space do), so they read as sky in the editor too.
 function kit.sky_room(t)
   local api = "kit.sky_room"
@@ -1130,6 +1164,7 @@ function kit.sky_room(t)
     x, y, z = edge + kit.defaults.sky_offset + w / 2, 0, 0
   end
   local texture = t.texture or kit.defaults.sky_texture
+  if type(texture) == "table" and type(texture.best) == "table" then texture = texture.best.texture end
   if type(texture) ~= "string" or texture == "" then fail(api, "'texture' must be a texture name.") end
 
   local brush = emit("sky_room", name, "air", { shape = "box", pos = { x, y + h / 2, z }, size = { w, h, d }, air = true }, texture, nil)
@@ -1294,9 +1329,9 @@ local function tube_record(kind, name, tube, extra)
   return r
 end
 
----@kit kit.cave{name?, path, radius?|radii?, height?|heights?, roughness?, floor_flatness?, segments?|spacing?, sides?, seed?, allow_tight?, group?, texture?, textures?, tile?} → cave — A rough cave along a floor path on any heading (geo.tube): structural air segments meeting on identical faces, a floor that is level or a smooth slope (at most 45°) on each leg, and a 1.8 m wide, 2 m high walkway along the path.
+---@kit kit.cave{name?, path, radius?|radii?, height?|heights?, roughness?, floor_flatness?, segments?|spacing?, sides?, landings?, seed?, allow_tight?, group?, texture?, textures?, tile?} → cave — A rough cave along a floor path on any heading (geo.tube): structural air segments meeting on identical faces, a floor that is level or a smooth slope (at most 45°) on each leg and keeps its grade through the turns of a steady climb, and a 1.8 m wide, 2 m high walkway along the path.
 ---@opt name: string = cave<n> — Names the cave (tags, group).
----@opt path: vec[] — Required: 2 to 256 floor points; legs at least 2 m apart, at most 90° of turn per point and 45° of climb per leg (a climbing leg that turns keeps a level landing at the turn). Start or end it at least 1 m inside a room it joins, at the room's floor height, with the room at least height × (1 + roughness) + 0.1 m high; end it on its start point for a closed loop.
+---@opt path: vec[] — Required: 2 to 256 floor points; legs at least 2 m apart, at most 90° of turn per point and 45° of climb per leg (see landings for the turns of a climb). Start or end it at least 1 m inside a room it joins, at the room's floor height, with the room at least height × (1 + roughness) + 0.1 m high; end it on its start point for a closed loop.
 ---@opt radius: number = kit.defaults.cave_radius (3) — Half-width in metres.
 ---@opt radii: number[] = none — Half-width per path point, interpolated along the path.
 ---@opt height: number = kit.defaults.cave_height (4.5) — Clear height at the crown, metres.
@@ -1306,6 +1341,7 @@ end
 ---@opt segments: integer = from spacing and the climb — Segments per leg (give segments or spacing).
 ---@opt spacing: number = max(3, radius) — Target distance between stations, metres.
 ---@opt sides: integer = 8 — Points per ring (6 to 14).
+---@opt landings: string = "auto" — "auto": a turn between two legs that climb the same way keeps the grade, so a winding climb reads as one ramp (the floor twists through the turn, as a spiral ramp's); a level landing stays where the climb levels out or reverses, and at a turn too gentle or too steep to fold the floor cleanly. "turns": a level landing at every turn of a climbing leg.
 ---@opt seed: integer = 1 — The random stream; the same options and seed give the same cave.
 ---@opt allow_tight: boolean = false — Skip the walkway width and headroom guarantee.
 ---@opt group: boolean = true — Group every brush the call made under the cave's name.
@@ -1315,7 +1351,7 @@ end
 function kit.cave(t)
   local api = "kit.cave"
   check_keys(api, t, { "name", "path", "radius", "radii", "height", "heights", "roughness", "floor_flatness", "segments", "spacing",
-    "sides", "seed", "allow_tight", "group", "texture", "textures", "tile" })
+    "sides", "landings", "seed", "allow_tight", "group", "texture", "textures", "tile" })
   local name = name_for(api, "cave", t.name)
   if t.path == nil then fail(api, "'path' is required (2 or more floor points).", "For example path = {{0, 0, 0}, {0, 0, 30}, {20, 0, 50}}.") end
   one_of(api, t, "radius", "radii")
@@ -1327,6 +1363,10 @@ function kit.cave(t)
   if t.heights ~= nil then a.heights = t.heights else a.height = t.height or kit.defaults.cave_height end
   a.roughness = t.roughness or kit.defaults.roughness
   a.floor_flatness, a.segments, a.spacing, a.sides = t.floor_flatness, t.segments, t.spacing, t.sides
+  if t.landings ~= nil and t.landings ~= "auto" and t.landings ~= "turns" then
+    fail(api, "'landings' must be \"auto\" or \"turns\" (got " .. tostring(t.landings) .. ").")
+  end
+  a.landings = t.landings or "auto"
   a.seed = seed_of(api, t)
   walk_limits(a, boolean(api, "allow_tight", t.allow_tight, false))
   local pts = path_points(api, t.path)
@@ -1759,6 +1799,7 @@ do
     name_for = name_for, tags_for = tags_for, emit = emit, group_if_many = group_if_many, fmt = fmt, textures_of = textures_of,
     record_box = record_box, check_walkable = check_walkable, connect = connect, EPS = EPS,
     record_time_index = record_time_index, free_spot = free_spot, solid_near = solid_near,
+    detail_coarse = detail_coarse, sides_for = sides_for,
   }
   ged.import("kit_struct")(kit, internals)
   internals_purpose = { purpose_mode = internals.purpose_mode, tag_role = internals.tag_role, tag_named = internals.tag_named, stair_route = internals.stair_route }

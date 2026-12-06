@@ -90,6 +90,39 @@ public sealed class TraceLayoutTests
         Assert.Equal("0", v[0]);
     }
 
+    [Fact]
+    public void A_Traced_Ramp_That_Leads_Nowhere_Warns_And_Keeps_An_Honest_Purpose()
+    {
+        // A ramp up onto a 3 x 3 m deck: its top leads nowhere. The plan is the design, so it is still built, but with a
+        // warning naming the region and why, tagged purpose = "report" (never a silent "quiet"), and the craft audit names
+        // the same mode.
+        string script = """
+            local kit = ged.import("kit")
+            local tr = kit.trace{ name = "t3", material = "concrete", regions = {
+                { name = "a", poly = {{0, 0}, {16, 0}, {16, 12}, {0, 12}}, floor = 0, ceiling = 8 },
+                { name = "pl", kind = "deck", poly = {{10, 0}, {13, 0}, {13, 3}, {10, 3}}, floor = 4 },
+                { name = "rp", kind = "ramp", poly = {{2, 0}, {10, 0}, {10, 3}, {2, 3}}, floor = {0, 4}, climb = {1, 0} } } }
+            local warned = nil
+            for _, w in ipairs(tr.warnings) do if w:find("'rp' (traced ramp) serves no route", 1, true) then warned = w end end
+            assert(warned, "the trace warns about rp: " .. table.concat(tr.warnings, " | "))
+            local modes = {}
+            for _, b in ipairs(level.brushes_tagged("kit.purpose_mode").brushes) do modes[b:tags()["kit.purpose_mode"]] = true end
+            assert(not modes.quiet, "no flight is set quiet behind the script's back")
+            local t = tr.regions.rp.fills[1]:tags()
+            local a = level.audit{ build = "sealed", checks = { "purpose" } }
+            local purpose = ""
+            for _, f in ipairs(a.findings) do if f.message:find("t3_rp", 1, true) then purpose = f.message end end
+            return warned .. "\n" .. tostring(t["kit.purpose_mode"]) .. "\n" .. purpose
+            """;
+        string[] v = Run(script).Split('\n');
+        Assert.Contains("its top leads nowhere", v[0], StringComparison.Ordinal);
+        Assert.Contains("purpose = \"report\"", v[0], StringComparison.Ordinal);
+        Assert.Contains("give its top a floor that leads on", v[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("Hint:", v[0], StringComparison.Ordinal);
+        Assert.Equal("report", v[1]);
+        Assert.Contains("built with purpose = \"report\"", v[2], StringComparison.Ordinal);
+    }
+
     private static double Num(string s) => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
 
     private string Run(string script)

@@ -1119,8 +1119,9 @@ kit.spawn_points{ room = hall, count = 2 }</code></pre>
         see, and <code>kit.items{gametype = "ctf"}</code> places weapons, ammo, health, armour and powerups
         for <code>dm</code>, <code>tdm</code>, <code>ctf</code>, <code>koth</code>, <code>cp</code> or
         <code>payload</code> (place the spawns first): about 1.6 items per 100 m² on a deathmatch-sized level,
-        fewer per area on large levels, and never bunched. <code>kit.light_room</code> hangs its ceiling fixtures from the
-        ceiling over each one; a room open to the sky gets a few strong lights on its edges instead (lamps on
+        fewer per area on large levels, and never bunched. <code>kit.light_room</code> lights a room the way the stock levels do: lamps on its
+        walls and ceiling fixtures that shine pools of light down onto the floor, with the ceiling and upper walls
+        left darker (<code>spatial.lighting</code> reads the baked result as numbers); a room open to the sky gets a few strong lights on its edges instead (lamps on
         the walls, a lamp post beside each doorway, none standing on the way between doorways), and
         <code>kit.light_path</code> mounts each light on a wall lamp. All three take a <code>seed</code>, accept a room by
         its name, and keep walking routes, doorways and spawns clear.</li>
@@ -1172,7 +1173,7 @@ kit.spawn_points{ room = hall, count = 2 }</code></pre>
           <tr><td><code>summary &lt;level&gt;</code></td><td>A structured level summary (<code>--detail brief|normal|full</code>): bounds, brushes, objects, links, rooms, lint counts and tags.</td></tr>
           <tr><td><code>analyze &lt;level&gt;</code></td><td>Measures the level from its compiled geometry (floor area, headroom, corridor and doorway sizes, stairs, room graph, lighting, spawn and item spacing) without opening it for editing.</td></tr>
           <tr><td><code>norms</code></td><td>The corpus norms built into Glacier: how released levels are typically proportioned (doorway and corridor widths and heights, headroom, light density, texture tiling), as percentiles over many levels, aggregates only. <code>--metric opening.width</code> shows one measurement per group of levels (a curated reference set, all levels, deathmatch, CTF, single-player, …); <code>--compare &lt;level&gt;</code> shows where a level sits (below, within or above the typical range). The design kit's default sizes follow the reference set, and the linter adds info hints (never errors) when a level falls outside the typical range. Needs no level except with <code>--compare</code>.</td></tr>
-<tr><td><code>audit &lt;level&gt;</code></td><td>The craft audit, the check to pass before calling a level done (read-only). It reports props sunk into, floating over or pushed into the level, props placed at random (rocks on built floors, props in doorways or on stairs, lone props), stairs, ramps and bridges that lead nowhere, dead-end perches, doorways with rock, a drop or no headroom behind them, pieces built with their purpose check off that still fail it, flat-sided rock, and basic (under-dressed) areas, each with a position and a fix. <code>--json</code>, <code>--out &lt;file&gt;</code>, <code>--sealed</code> (build first), <code>--rf-dir</code> (real mesh bounds). Exits 1 when there are findings. Scripts: <code>level.audit{}</code>; the Lint panel shows the same findings as Craft warnings. Every finding carries a position and, where there is one, the UID of the object or brush (<code>uids</code> lists every brush involved, e.g. a bridge's deck or the brushes behind flat rock). Detail brushes are floor: a prop resting on a detail top is supported, and small pieces flush on a wall (lamps, plates, emblem strips) are wall fixtures. A bridge must have a deck at least 1 m level across that the walk from the spawns reaches; pipe tops, roofs and lintels are not bridges. Lights count for the floor under them up to its ceiling. The command-line audit has no time limit; a check that could not finish is listed as skipped and the report is not clean.</td></tr>
+<tr><td><code>audit &lt;level&gt;</code></td><td>The craft audit, the check to pass before calling a level done (read-only). It reports props sunk into, floating over or pushed into the level, props placed at random (rocks on built floors, props in doorways or on stairs, lone props), stairs, ramps and bridges that lead nowhere, dead-end perches, doorways with rock, a drop or no headroom behind them, pieces built with their purpose check off that still fail it, flat-sided rock, and basic (under-dressed) areas, each with a position and a fix. <code>--json</code>, <code>--out &lt;file&gt;</code>, <code>--sealed</code> (build first), <code>--rf-dir</code> (real mesh bounds). Exits 1 when there are findings. Scripts: <code>level.audit{}</code>; the Lint panel shows the same findings as Craft warnings. Every finding carries a position and, where there is one, the UID of the object or brush (<code>uids</code> lists every brush involved, e.g. a bridge's deck or the brushes behind flat rock). Detail brushes are floor: a prop resting on a detail top is supported, and small pieces flush on a wall (lamps, plates, emblem strips) are wall fixtures. A detail piece held at both ends along its own axis (a rail between posts, a girder hung between ribs, a rib standing on a sill under a band) is supported, and a sloped piece is measured along its length against its own bottom. A bridge must have a deck at least 1 m level across that the walk from the spawns reaches; pipe tops, roofs and lintels are not bridges. Lights count for the floor under them up to its ceiling. The command-line audit has no time limit; a check that could not finish is listed as skipped and the report is not clean.</td></tr>
           <tr><td><code>grade &lt;level&gt;</code></td><td>The design grader: measures the level and checks its scale, shape, flow (loops, chokepoints, dead ends), population (items, dressing, spawns, cover, sightlines) and texturing against limits calibrated on well-regarded levels, with CTF, King of the Hill and Payload rules and their own limits for open-air / floating-platform maps. Prints the verdict — <em>PASS</em> (at most 2 failing checks), <em>REVIEW</em> (3–4) or <em>FAIL</em> (5 or more, or a hard check) — and each failing check with the measured values, a fix hint and the places to act on, followed by the player-class targets as <em>advisories</em> (playable area, floor per spawn, loops, floor-height classes: below, within or above the range of well-regarded levels — a Payload map takes the Payload layout budget for playable area and floor per spawn; never counted in the verdict) and the set pieces (the landmark bridge with its span, gap, depth and width, the longest span, the tallest landmark and atrium). A failing median-space check lists every space it counts with its area and location and how many more small spaces the median needs; the floor-height classes (floor binned by height in 0.5 m steps, a bin counting once it holds 2% of the playable floor) list the bins that count and the ones short of counting; Payload spawn safety counts only the spawn pairs live in the same checkpoint stage (<code>--gametype</code>, <code>--players</code>, <code>--json</code>; <code>--metrics</code> adds the whole metric table; <code>--fail-on review|fail</code> exits 6). Read-only; a level with missing or out-of-date geometry is measured on a private preview build.</td></tr>
           <tr><td><code>spatial &lt;op&gt; &lt;level&gt;</code></td><td>Spatial queries on the compiled geometry: <code>raycast</code>, <code>los</code>, <code>point_info</code>, <code>clearance</code>, <code>walk</code> (floor reachable on foot, by lift, jump pad or teleport; spawns and items off the floor), <code>routes</code>, <code>graph</code> (loops, chokepoints, pockets), <code>sightlines</code>, <code>cover</code>, <code>cells</code>, <code>area_report</code> (its sky share, <code>outdoor_fraction</code>, counts floor under sky faces as sky), <code>spawn_report</code>, <code>item_report</code>, <code>locations</code>, <code>purpose</code> (the function checks: every bridge with the route it serves or why it serves none, rock props that do not fit their space, free-standing cover with no sightline to break, and how visible each landmark is) and <code>setpieces</code> (bridges with their span — the deck end to end — width, free length over the gap and its depth; walkways that are not bridges, with the reason; free-standing landmarks with their height; atria; the largest spaces; <code>--max</code> caps each list). Every result says which build it measured. The same queries are the Lua <code>spatial</code> global and the MCP tool <code>spatial_query</code>.</td></tr>
           <tr><td><code>save &lt;level&gt;</code></td><td>Saves with the editor's save rules (<code>--out &lt;path&gt;</code> to save a copy). A level whose geometry is missing or out of date is built first (sealed, unlit), because the game cannot load a level with brushes and no compiled geometry; <code>--no-build</code> skips that with a warning. <code>run --save</code> does the same. Every save also writes the
@@ -1255,13 +1256,18 @@ kit.spawn_points{ room = hall, count = 2 }</code></pre>
             high above the highest floor at or below the camera point, keeping the pitch. Show-sky faces
             show the level's sky room as the game draws it — from the sky room's centre, turned with the camera — or a
             plain sky colour when the level has no sky room.</td></tr>
-          <tr><td><code>--region minx,miny,minz,maxx,maxy,maxz</code>, <code>--room &lt;index&gt;</code>, <code>--uid &lt;uid&gt;</code></td><td>Frame a box, a compiled room, or one object / brush instead of the whole level. A plan of a region frames the
-            part of it that has geometry in the slice; an iso view of a region shows only what lies inside it.</td></tr>
+          <tr><td><code>--region minx,miny,minz,maxx,maxy,maxz</code>, <code>--room &lt;index&gt;</code>, <code>--uid &lt;uid&gt;</code></td><td>Frame a box, a compiled room, or one object / brush instead of the whole level. A region is framed exactly,
+            plans included; an iso view of a region shows only what lies inside it.</td></tr>
+          <tr><td><code>--margin &lt;fraction&gt;</code></td><td>Space added round the framing on each side, as a fraction of its size
+            (plans and orthographic views). Without it a region gets none and the level, a room or an object get 0.05.
+            The output's framing line (with <code>--json</code>: <code>imageWorld</code>, <code>origin</code>,
+            <code>worldPerPixel</code>, <code>margin</code>) gives the exact world box the image covers.</td></tr>
           <tr><td><code>--mode lit|textured|lightmaps|rooms|wireframe|seethrough|heights</code></td><td>Shading, as in the View menu. <code>lit</code> (default)
             uses the baked lightmaps; on a level that is not lit yet it shows textures, and without a Red Faction
             install it shows each room in its own colour. <code>heights</code> (plans and <code>--view top</code>) colours
-            every walkable floor by its height alone and greys every other surface, with the heights symbols and their
-            legend: a clean picture of the floor heights, the one Lua <code>ref.heights</code> reads back.</td></tr>
+            the walkable floor players can reach by its height alone and greys every other surface, with the heights
+            symbols and their legend: a clean picture of the floor heights, the one Lua <code>ref.heights</code> reads
+            back. <code>--range min,max</code> fixes the colour bar's ends in metres (to match another picture's legend).</td></tr>
           <tr><td><code>--size WxH</code></td><td>Image size (up to 4096 on each side). Without it the longest side is 1024 and plans and other
             orthographic views take the proportions of what they frame (the storey's geometry, the region or the room);
             iso and camera views are 1024x1024.</td></tr>
@@ -1285,10 +1291,14 @@ kit.spawn_points{ room = hall, count = 2 }</code></pre>
       camera's view-projection matrix for perspective views). Rendering needs a graphics device:
       Direct3D 11 (or its software fallback) on Windows, OpenGL 3.3 on Linux; without one the command
       fails with exit code 1.</p>
-      <p><strong>Floor heights.</strong> The <code>heights</code> overlay tints every walkable floor by its height over the
-      texture, from blue (lowest) through cyan, green and yellow to red (highest); the legend's colour bar gives the
-      heights in metres. It covers the floor around the spawns and items, so a deep pit below the play keeps its
-      texture and only its height label. Floor that climbs gradually (a ramp or a slope) gets thin contour lines
+      <p><strong>Floor heights.</strong> The <code>heights</code> overlay tints the walkable floor players can reach by its
+      height over the texture, from blue (lowest) through cyan, green and yellow to red (highest); the legend's colour
+      bar gives the heights in metres. Reachable floor is what a player walks to from the multiplayer spawns and the
+      Player Start: steps up of at most 0.6 m (more only up a walkable slope), any step or fall down, lifts, jump pads
+      and teleports, never through a wall or a glass pane. Rock ledges, plinth and crate tops and rooms sealed behind
+      glass are left grey, and the top view shows the floor under hanging rock or a roof (a level without spawns shows
+      every standable floor). The colour bar covers the reachable floor around the spawns, so a deep pit below the play
+      keeps its texture and only its height label; <code>--range min,max</code> fixes it. Floor that climbs gradually (a ramp or a slope) gets thin contour lines
       every 0.5 m, white chevrons pointing uphill and a <code>low → high m</code> label; stairs get tread lines, a
       white arrow uphill and the same label. An abrupt edge where a walkable floor ends more than a step (0.6 m)
       above a lower floor, with no ramp or stairs joining them, is a heavy violet line with ticks on its low side,
@@ -1375,10 +1385,13 @@ kit.spawn_points{ room = hall, count = 2 }</code></pre>
         <li>Heights: when the picture is a heights render (<code>--mode heights</code>, or a plan with the
           <code>heights</code> overlay), <code>ref.heights{legend = {min, max}}</code> reads it back into a height grid,
           flat floors, ramps, stairs and drop edges, as regions ready for <code>kit.trace{units = "px", regions =
-          h.regions}</code>, and writes a check overlay with <code>out</code>.</li>
-        <li><code>ops.build()</code> then <code>ref.compare{out = "cmp.png"}</code>: the level's walkable floor drawn on
-          the picture (missing red, extra orange) with the overlap, the wall error in metres and the largest missing
-          and extra regions. Fix the worst region, rebuild and compare again.</li>
+          h.regions}</code>, and writes a check overlay with <code>out</code>. Pieces of one floor split by a label or a
+          drop's ticks are merged back (flats at one height, ramps on one plane), small islands such as crate tops join
+          the floor round them (<code>islands</code>, m²), and outlines are straightened to <code>simplify</code> (0.3 m).</li>
+        <li><code>ops.build()</code> then <code>ref.compare{out = "cmp.png"}</code>: the walkable floor players reach
+          from the spawns drawn on the picture (missing red, extra orange) with the overlap, the wall error in metres and
+          the largest missing and extra regions (<code>floor = "all"</code> counts every standable surface, rock ledges
+          included). Fix the worst region, rebuild and compare again.</li>
       </ol>
       <div class="note">On Linux, <code>glacier-cli</code> is included in the tar.gz package (the
       AppImage starts the editor).</div>
@@ -1394,15 +1407,38 @@ kit.spawn_points{ room = hall, count = 2 }</code></pre>
       <code>.rfg</code> group file per module — it opens in the editor like any saved group —
       plus an <code>index.json</code> per source group that lists each module's category, role, attachment,
       stretch and repeat axes, style, textures, size, and the level and position it came from.</p>
-      <pre>glacier-cli modules harvest --rf-dir "C:\Games\RedFaction"
-glacier-cli modules harvest mylevel.rfl --group mine --out library\modules
+      <p><strong>Building your library.</strong> Glacier does not include a module library: you make it from levels
+      you own, usually the stock levels of your Red Faction install. One command harvests the stock single-player
+      and multiplayer packfiles (<code>levels1.vpp</code>, <code>levels2.vpp</code>, <code>levels3.vpp</code>,
+      <code>levelsm.vpp</code>) into the group <code>stock</code> of <code>library\modules</code> beside Glacier
+      (about a minute; some 2,700 modules):</p>
+      <pre>glacier-cli modules harvest --stock --rf-dir "C:\Games\RedFaction"</pre>
+      <p><code>--rf-dir</code> can be left out when <code>GED_RF_DIR</code> names your Red Faction folder.
+      <code>--out</code> writes the library elsewhere; without it a stock harvest writes to the
+      <code>GED_MODULE_LIBRARY</code> folder when that is set. The output folder may not lie inside the folder being
+      harvested, so if Glacier is installed inside your Red Faction folder, write the library somewhere else and
+      point <code>GED_MODULE_LIBRARY</code> at it (see <em>Where the library lives</em> below).</p>
+      <p>For more control, list your sources in a manifest (save it as <code>stock-sources.json</code> anywhere;
+      this one lists the same stock packfiles) and harvest it with <code>--root</code> and <code>--rf-dir</code> set
+      to your Red Faction folder:</p>
+      <pre>{
+  "schema": "glacier.module-sources/1",
+  "sources": [
+    { "group": "stock", "include": ["levels1.vpp", "levels2.vpp", "levels3.vpp", "levelsm.vpp"] }
+  ]
+}</pre>
+      <pre>glacier-cli modules harvest --sources stock-sources.json --root "C:\Games\RedFaction" --rf-dir "C:\Games\RedFaction" --out "C:\Tools\Glacier\library\modules"</pre>
+      <p>Add your own levels as a group of their own; a level whose textures are in a separate packfile lists it
+      under <code>mount_with</code> in a manifest entry:</p>
+      <pre>glacier-cli modules harvest mylevel.rfl --group mine --out "C:\Tools\Glacier\library\modules"
 glacier-cli modules stats
 glacier-cli modules list --category pilaster --style bunker --limit 10
 glacier-cli modules show pilaster_04f7c88b
 glacier-cli modules sheet --rf-dir "C:\Games\RedFaction" --out modulesheet</pre>
       <div class="tablewrap"><table>
         <tbody>
-          <tr><td><code>harvest</code></td><td>Without a file, harvests every source in the manifest
+          <tr><td><code>harvest</code></td><td><code>--stock</code> harvests your Red Faction install's stock level
+            packfiles into the group <code>stock</code>. Without a file, harvests every source in the manifest
             <code>library\sources.json</code> (folders, file patterns, a group name for each, and packfiles to
             mount together). With a level or packfile, harvests just that into <code>--group</code>.
             <code>--out</code> names the library folder; it may not be, contain, or lie inside a source folder.
@@ -1606,7 +1642,9 @@ level.brushes_tagged("kit.name", "hall"):select()  -- the parts of the room name
       <ul>
         <li><strong>Walkable by construction.</strong> Every cave and canyon keeps a 1.8 m wide, 2 m high
         walkway along its path. Floors are level or a smooth slope of at most 45° on each stretch — no
-        steps — with a short level landing where a climbing stretch turns.</li>
+        steps. A cave that keeps climbing the same way round its bends keeps its grade through them, so a
+        winding climb is one ramp; a short level landing stays where a climb levels out or turns back, and
+        at the bends of a canyon.</li>
         <li><strong>Watertight and editable.</strong> Each space is a chain of plain convex brushes that
         meet on identical faces, grouped and tagged under the name the script gave it. Boulders and rock
         walls are detail brushes unless the script asks for a structural ridge. Change a generated space
@@ -1618,7 +1656,11 @@ level.brushes_tagged("kit.name", "hall"):select()  -- the parts of the room name
         <li><strong>Within the lightmap budget.</strong> A level holds at most 32,767 lightmap surfaces (Alpine
         RED's limit), and every rock facet a player can see takes one. Traced rock and rock masses share one
         level-wide budget (<code>kit.defaults.organic_budget</code>): full facets near the floor, coarser cells
-        higher up, coarser still when the level's rock would not fit. When a level would pass the cap, faces nobody
+        higher up, and when the rock would not fit its share it is measured and cut coarser until it does (coarse
+        cells keep leaning facets, so the rock still reads as rock). A traced region or a rock mass may carry its own
+        <code>organic_budget</code>. The design kit's round and repeated detail (pipes, railing posts, round pillars and
+        props) follows <code>kit.defaults.detail_budget</code>: full detail near the floor, coarser high up and once
+        the level nears the cap. When a level would pass the cap, faces nobody
         can see (inside neighbouring rock or the wall) give up their surfaces first; any lit faces still left without
         one are listed by the build, the save log and the linter, and <code>level.stats()</code> counts them.</li>
       </ul>

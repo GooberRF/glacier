@@ -339,15 +339,24 @@ whether things sit inside walls, spacing, symmetry. Use both before you hand bac
 - **What to look for:** rooms that should connect but are separated by hatching; glyphs on or inside
   dark areas (a light star on a dark pillar square is a light inside solid); spawns hugging walls;
   doors (a magenta line) not sitting in their doorway; missing lights (a dark room in `lit` mode).
-- **Floor heights** (`--overlays …,heights`, plan and `--view top`): every walkable floor is tinted by its
-  height over the texture (the legend's colour bar, in metres: blue lowest, then cyan, green, yellow, red
-  highest). Floor that climbs gradually (a ramp or slope) gets thin dark contour lines every 0.5 m (1 m when
+- **Floor heights** (`--overlays …,heights`, plan and `--view top`): the walkable floor players can reach is
+  tinted by its height over the texture (the legend's colour bar, in metres: blue lowest, then cyan, green,
+  yellow, red highest). Reachable means walked to from the multiplayer respawns and the Player Start: steps up
+  of at most 0.6 m (more only up a walkable slope), any step or fall down, lifts, jump pads and teleports,
+  never through a wall or glass. Rock ledges, plinth and lamp-bracket tops, crate tops and rooms sealed behind
+  glass stay grey and unlabelled; a level without spawns shows every standable floor. Hanging detail
+  (stalactites, a cave vault's rock, a roof) is looked through: the top view shows the reachable floor under
+  it. The colour bar spans the reachable floor within 8 m of the spawns' heights (a kill pit far below keeps
+  its spot height but no colour); `--range min,max` fixes it (e.g. to match a reference picture's legend).
+  Floor that climbs gradually (a ramp or slope) gets thin dark contour lines every 0.5 m (1 m when
   the level spans more than 24 m), white chevrons pointing uphill and a `y0 → y1 m` label; stairs get light
   tread lines, a white uphill arrow and the same label; an abrupt edge where walkable floor ends more than a
   step (0.6 m) above a lower floor, with no ramp or stairs joining them, is a heavy violet line with ticks on
   its LOW side and the drop (`↓ 3.5 m`); `+y` labels give each flat floor's height. Steps you can walk up are
-  never marked. `--mode heights` draws the same with the colour alone (other surfaces grey): the clean image
-  `ref.heights` reads back. `--json` lists what was marked under `heights`: `range` (the colour bar), `ramps`
+  never marked; a railing or kerb along a deck edge does not hide its drop. `--mode heights` draws the same
+  with the colour alone (other surfaces grey): the clean image `ref.heights` reads back. `--json` lists what
+  was marked under `heights`: `range` (the colour bar; `rangeSource` says `range` when fixed), `floor`
+  (`reachable`, or `all` without spawns), `ramps`
   and `stairs` (`low`, `high`, `foot`, `top`, `climb` = uphill `{dx, dz}`, `run`, `width`), `drops` (`points`
   `{x, z}`, `high`, `low`, `drop`) and `flats` (`y`, `area`, `at`).
 
@@ -358,7 +367,12 @@ top-left corner), `pixelAxes` and a `mapping` sentence. For a plan:
 guess which glyph is which. Other views: `--view top|bottom|front|back|left|right|iso`,
 `--camera x,y,z --look x,y,z` (with `--hfov 90` for a horizontal field of view and `--eye-height eye` to stand
 1.7 m above the floor under the camera);
-framing with `--region`, `--room <index>` or `--uid <uid>`; `--overlays …,holes` marks leaks.
+framing with `--region`, `--room <index>` or `--uid <uid>`; `--overlays …,holes` marks leaks. A `--region`
+is framed exactly (plans too): with no `--size` the image takes the region's proportions and its edges are
+the region's; `--margin 0.05` adds 5 % of its size on each side (the level, a room or a uid get 0.05 by
+default). The text output's `framing:` line and the JSON's `imageWorld` (the world box the whole image
+covers), `origin`, `worldPerPixel` and `margin` give the exact framing, so a render can be laid over a
+reference picture without resampling guesses.
 
 **Clean views for review.** Iso and camera views are clean by default: no editor icons for lights,
 spawns, events, triggers or keyframes (`--icons` adds them; MCP: `overlays = "icons"`), with clutter and
@@ -366,9 +380,9 @@ items drawn as their game meshes when an RF install is mounted. Show-sky faces s
 the game draws it (from its centre, turned with the camera; a plain sky colour without a sky room) and the
 result says which (`sky`). The sky room is never framed or drawn as part of the level: `--view iso`
 frames the level's own geometry, and with `--region` shows only the region. A plan of a region frames
-the part of it that has geometry in the slice. Without `--size`, plans and the other orthographic views
-take the proportions of what they frame, and the legend goes in a corner the level leaves empty, so leave
-`--size` off a plan unless you need an exact image size.
+the region as given. Without `--size`, plans and the other orthographic views take the proportions of what
+they frame, and the legend goes in a corner the level leaves empty (over a region's framing, which is never
+shrunk for it), so leave `--size` off a plan unless you need an exact image size.
 
 ## 5. World model essentials
 
@@ -452,7 +466,7 @@ you add to it.
 | `kit.platform{name, pos, size = {w, d}, height, thickness?, supports?}` | a raised walkable block, or a slab (with legs) |
 | `kit.pillar_row{name, from, to?, count, height, size?, shape?}` | evenly spaced box or cylinder pillars |
 | `kit.door{name, opening, slide?, buttons? or trigger?, button_class?}` | a sliding mover door in a doorway; Use-key buttons (with a visible clutter panel at each when you give `button_class`) or an automatic trigger |
-| `kit.light_room{room, spacing?, color?, range?, height?, fixture?, theme?}` | a grid of named lights over a room (a row every 4 m along a corridor), each hanging just under a visible fixture (a stock light clutter when the game tables are loaded, else a small full-bright lamp) attached to the ceiling over it; a room open to the sky instead gets fewer, stronger lights on its edges like the stock outdoor maps (about 0.5 per 100 m²: lamps on the walls, a lamp post beside each doorway, posts inside only where floor would be over 18 m from every light and never on the way between two doorways, a short glow light at each lamp); decks, landings and lowered ceilings move every fixture with them, and a light never lands inside a solid |
+| `kit.light_room{room, spacing?, color?, range?, height?, fixture?, theme?}` | named lights over a room, lit as the stock interiors are (pools and wall scallops, ceilings darker than floors, calibrated on the stock lightmaps with `spatial.lighting`): lamps on the walls at body height every 7 m in rooms 9 m across or wider (an upper ring in rooms 6.5 m tall or more) and ceiling fixtures on an 8 m grid whose lights shine down as spot cones with a short glow at the fixture (hung at most 5.5 m over the floor under a high ceiling); a narrower room gets point lights under its fixtures, a corridor a row of wide downlights every 5 m; a given `spacing` lays the plain grid of point lights instead; a room open to the sky instead gets fewer, stronger lights on its edges like the stock outdoor maps (about 0.5 per 100 m²: lamps on the walls, a lamp post beside each doorway, posts inside only where floor would be over 11 m from every light and never on the way between two doorways, a short glow light at each lamp); decks, landings and lowered ceilings move every fixture with them, and a light never lands inside a solid |
 | `kit.spawn_points{room? or rooms?, count, team?, margin?, checkpoint?}` | multiplayer spawns 1 m above the floor, spread over the rooms at least 8 m apart (8-15 m where they fit), beside cover or in alcoves, clear of doorways, facing the way out, chosen for low exposure and few spawns in sight within 30 m, measured exactly as the grader's G19 measures them (`report.measure` says on what); `checkpoint` makes a payload group that advances with the cart; returns the spawns as a list (with `report` beside them) that `object:link_many` and `level.create_group` take as it is |
 | `kit.dress{room? or rooms?, theme?, density?, seed?}` | generative fill: detail props, cover, beams, wall pipes, stock clutter and decals by 8 m cells for a theme (`industrial`, `construction`, `storage`, `control`, `mine`, `canyon`), keeping doorways, stairs, spawns and items clear and the walkable floor within 2 %; props come in groups (a crate stack with barrels or clutter beside it), gather in corners and along walls and flank each doorway; a decal never touches a compiled face with more than 19 vertices (that crashes the game: `by_kind.decals_unsafe` counts the spots left out); cover goes only on measured lanes and spawn approaches, rocks only into organic spaces and against walls (see "Placing with purpose"); returns `count` (elements placed), `by_kind` (props, cover, breakers, lanes, overhead, clutter, decals, brushes), density and the walk change |
 | `kit.items{gametype?, rooms?, density?, seed?, path?, hill?}` | the item economy, level-aware: about 1.6 items per 100 m² of the whole level's playable floor up to 4,500 m², fewer per area on bigger levels (1.2 at 10,000 m², 1.0 from about 17,000 m², as well-regarded big levels have), less the items already there, never 6 or more within 10 m of one another (`local_max` reports the worst), so calling it per zone adds up to one economy (`count` is the number placed, `by_category` the split, `level_per100` the level's density); weapons 7-10 m apart over the zones, ammo, health and armour on the flanks, powerups in contested spaces, an item near every spawn; CTF halves mirrored, payload supplies on the cart route's flanks |
@@ -552,7 +566,7 @@ groups, walkway defaults and sky; reach for them only when you need that control
 
 | Function | Makes | Recipe |
 |---|---|---|
-| `kit.cave` | a rough cave tube: structural air, a 1.8 x 2 m walkway along the path | `kit.cave{name = "c", path = {p1, p2, …}, seed = 1}`; `radius` (3), `height` (4.5), `radii` / `heights` per point, `roughness` (0.2), `sides` (8, 6 to 14) |
+| `kit.cave` | a rough cave tube: structural air, a 1.8 x 2 m walkway along the path | `kit.cave{name = "c", path = {p1, p2, …}, seed = 1}`; `radius` (3), `height` (4.5), `radii` / `heights` per point, `roughness` (0.2), `sides` (8, 6 to 14), `landings` (`"auto"`; `"turns"` for a level landing at every turn of a climb) |
 | `kit.canyon` | an open canyon: leaning walls, one common rim, show-sky tops (plus a sky room named `<name>_sky` if the level has none) | `kit.canyon{name = "k", path = {…}, width = 12, height = 16}`; `widths` per point for basins and narrows, `lean` (0.15) |
 | `kit.passage` | a clean, level corridor of exact prisms on any heading (no jitter) | `kit.passage{name = "p", path = {…}, width = 3, height = 3.5}`; turns up to 120 degrees per point |
 | `kit.rock_wall` | a row of overlapping detail rocks; `flat_top = true` gives a walkable top; `structural = true` builds one sealed ridge instead | `kit.rock_wall{name = "r", from = a, to = b, height = 4, depth = 3, seed = 2}` |
@@ -562,11 +576,17 @@ groups, walkway defaults and sky; reach for them only when you need that control
 
 **Paths and climbs.** A path is a list of floor points (2 to 256). Points must be at least 2 m apart
 horizontally, turn at most 90 degrees each (a passage: 120), and each leg may climb at most
-45 degrees. A leg that changes height is **one smooth slope**, not steps; a climbing leg that turns
-keeps a short level landing at each turn, so it needs a little more run than the bare slope (the
-error names the leg). Floors are level across the tube, so you never need stairs or ramps inside a
-cave; for a sheer drop use `kit.pit`, or `kit.stairs` between two passages (passages are always
-level). `x`/`z` snap to 1/1024 m and `y` rounds to 1/16 m; read the actual values back from the
+45 degrees. A leg that changes height is **one smooth slope**, not steps. In a `kit.cave` that keeps
+climbing the same way round its turns, the grade runs on through each turn (`landings = "auto"`, the
+default), so a winding climb reads as one ramp: the floor of the two segments beside a turn twists like a
+spiral ramp's, a few centimetres off level across the tube. A turn keeps a short level landing where the
+climb levels out or reverses, where the turn is too gentle (or the climb too steep) for that twisted floor
+to fold cleanly, and at every turn of a `kit.canyon` or of a cave given `landings = "turns"`; such a leg
+needs a little more run than the bare slope (the error names the leg). A cave that is ramp all the way
+also logs the organic note that under 30 % of its floor is level: advice for fighting caves, not an error
+for a climbing route. Elsewhere floors are level across
+the tube, so you never need stairs or ramps inside a cave; for a sheer drop use `kit.pit`, or
+`kit.stairs` between two passages (passages are always level). `x`/`z` snap to 1/1024 m and `y` rounds to 1/16 m; read the actual values back from the
 record's `stations`. A path that ends on its own start point is a closed loop.
 
 **The walkway guarantee.** Along every cave and canyon path a 1.8 m wide, 2 m high walkway is
@@ -697,7 +717,7 @@ Errors from the organic functions name the path point, leg or segment and say wh
 | `the path turns A° at point i` | more than 90 degrees (passage: 120) at one point: add a point to round the corner |
 | `path points i and j are only D m apart` | legs must be at least 2 m long: remove or move a point |
 | `the path climbs A° between points i and j` | steeper than 45 degrees: lengthen the leg, or use `kit.pit` / `kit.stairs` for a drop |
-| `the leg … cannot climb within the 45° limit` | the level landings at its turns leave too little run for the climb: lengthen the leg, climb less, or straighten the turn |
+| `the leg … cannot climb within the 45° limit` | the level landings at its turns leave too little run for the climb: lengthen the leg, climb less, or straighten the turn (a cave keeps those landings only where the climb levels out or reverses, or with `landings = "turns"`) |
 | `the floor at path point i is W m wide; … under the 1.8 m walkway` | too narrow for the walkway at a bend: raise `radius` / `width` (or `floor_flatness`), or lower `roughness` |
 | `the cave at path point i is H m high; … under the 2 m headroom` | the rough arch can come too low: raise `height` or lower `roughness` |
 | `could not place segment N without a near-coplanar face` | a face, edge or corner would nearly (not exactly) meet an earlier brush, or two faces would fold almost flat: when the hint names an existing brush, move the path so it stays clear of it or meets it exactly; otherwise change `seed` or raise `roughness` |
@@ -738,11 +758,14 @@ level you were asked to edit keeps its authored UVs unless you call it. Faces al
 (`brush:fit_faces`, crate sides) are kept.
 
 Check with `level.uv_report{}` (MCP: `align_textures` with `report = true`): `walls.handedness_major` (exemplars 0.60-1.00, p50 0.98;
-a plain box map gives 0.50), `seams.wall_corner.aligned` / `.continuous`, `seams.fold.*` (rock and lips),
+RED's box map, which `:box_map` now follows, reads every axis-aligned wall the right way round), `seams.wall_corner.aligned` / `.continuous`, `seams.fold.*` (rock and lips),
 `slope_stretched`, `walls.floor_line.tile` / `ceiling_line.tile`, and `issues` — the worst places with `pos`
 (`mirrored`, `seam_*`, `stretched*`, `density`, `member_grain`, `member_repeats`), and `members` — on beams and posts
 in a grained texture, `grain_along` (stock p50 0.98), `vertical_grain_along` (posts, pilasters, columns) and
-`no_repeats_across` (reported, not gated: some stock columns stack a trim on purpose). The grader's G21 fails a level
+`no_repeats_across` (reported, not gated: some stock columns stack a trim on purpose), plus over members in any
+texture `stripes_across` (`issues` kind `member_stripes`: bands running across a beam or pilaster and repeating at
+least every 2 m, the zebra a girder or trim strip stacked up a post makes; grader metric `uv_member_stripes`, stock
+levels mostly 0-0.15). `level.uv_align{}` lays a banded texture's bands along a member, at any texture size. The grader's G21 fails a level
 whose walls read mirrored on about half their area and lists the same places, girder textures stacked across posts
 among them; the fix is `level.uv_align{}`, a rebuild and a regrade.
 
@@ -872,7 +895,8 @@ A kit room is a shell. What makes a Red Faction level read hand-built is the lay
 pilasters at a regular pitch, a base trim and a top trim running between them, framed doors, real structure
 under the ceiling, railings on every edge you can fall from, pipes that go somewhere, machinery standing
 against a wall. The kit builds that layer from the **module library** — assemblies collected from existing
-levels (`glacier-cli modules harvest`), each stored with how it attaches, how it stretches or repeats, its
+levels (`glacier-cli modules harvest --stock` builds it from the RF install's stock levels in one command;
+MCP `harvest_modules` with `stock = true`), each stored with how it attaches, how it stretches or repeats, its
 style and its role. **Detail every space after its shell, openings and stairs exist and before lighting and
 population** (`kit.light_room`, `kit.dress`, `kit.spawn_points`, `kit.items`), so lights and items are planned
 around what is there. A level built with `kit.build_layout` is already detailed (its `detail` option, on by
@@ -1030,7 +1054,10 @@ any Lua table, check it, look at it, and only then build it.
    parts, all kept off doorways, routes, stairs, spawn spots, the cart lane and bridge decks.
    `detail = false` skips it; `detail = {ceilings = false, railings = false}` (parts `walls`,
    `frames`, `ceilings`, `railings`, `stairs`, `rocks`; also `style`, `seed`) turns parts off.
-   `report.detail` and each `report.zones[i].detail` count what was placed. A pit zone is a 10 m
+   `report.detail` and each `report.zones[i].detail` count what was placed: `library` modules against
+   `primitives` (hand-built stand-ins) and `fallback_share`, the share that fell back; modules you keep in the
+   library's `curation.json` lead the picks. Generated rooms sit on their storey's floor, and generated doorways
+   and corridors only join floors at the same height (no door steps). A pit zone is a 10 m
    chasm crossed by its plank bridge: no stairs lead into it. A turned zone is built in its own frame and turned into place;
    a free link is built along its route. It returns `{zones, links, spawns, objectives, warnings,
    area}`; each zone report has its world `min` / `max`, `outline` (its world plan) and `rot`, its
@@ -1273,6 +1300,10 @@ paths are relative to the level's folder, and the images it writes are PNGs you 
    is more than a step: check those are meant), `stacked` storeys and each region's `hosts`.
 5. **Compare.** `ops.build()`, then `local c = ref.compare{out = "cmp.png"}`: the level's walkable
    floor drawn on the picture (cyan), missing floor red, extra floor orange, the mask's edge yellow.
+   The floor is the floor players reach from the spawns, as the heights render reads it: rock ledges,
+   plinth tops and rooms sealed behind glass are not floor (`floor = "all"` counts every standable
+   surface, as before; a level without spawns always does; the result's `floor` says which). To compare
+   with scores taken before the floor was the reachable one, compare with `floor = "all"` too.
    It returns `iou`, `iou_tol` (within 0.5 m), `walls_mean_m` (how far the floor's edges are from the
    picture's, in metres), `missing_m2`, `extra_m2` and `worst`: the largest misses and extras with
    `center` and `box_world` in metres. `y = {lo, hi}` compares one storey.
@@ -1436,9 +1467,13 @@ A storey plan alone cannot tell a corridor that ramps up to the next storey from
 cliff. When the reference has heights (a Glacier render with `--overlays …,heights`, an `overhead_heights.png`
 made with `--mode heights`), read them before tracing:
 
-- **Colour = height.** Walkable floor is tinted from blue (lowest) through cyan, green and yellow to red
-  (highest); the legend's colour bar (or a strip under the plan) gives the range in metres. Floor far outside it
-  (a pit below the play) keeps its texture or is grey, with its height label.
+- **Colour = height.** The walkable floor players can reach is tinted from blue (lowest) through cyan, green and
+  yellow to red (highest); the legend's colour bar (or a strip under the plan) gives the range in metres. Floor far
+  outside it (a pit below the play) keeps its texture or is grey, with its height label. Floor no player reaches
+  (rock ledges, plinth or crate tops, a room sealed behind glass) is grey without a label, and the top view looks
+  through hanging rock and roofs to the floor under them. To compare your build's heights render with a
+  reference's, render it with the reference's legend (`--range min,max`) and its exact framing (`--region`, no
+  margin: the render's `imageWorld` is then the region).
 - **A ramp or slope** is a colour that changes gradually, with thin dark contour lines across it, white chevrons
   (`^`) pointing uphill and a label `low → high m`. Trace it as ONE `kind = "ramp"` region with `floor = {low,
   high}` and `climb` = the chevrons' direction, whatever its outline (it may widen as it climbs; see "Ramps of any
@@ -1462,6 +1497,12 @@ returns:
   `kit.trace{units = "px", regions = h.regions}` builds the floor plan with its heights straight away (add
   ceilings, doorways and walls from the other references).
 
+One floor comes back as one region: pieces split by a label, a drop's tick marks or a contour line are merged
+(flats within 0.15 m of one height, ramps and flights on one plane; `merge = false` keeps the pieces), islands under
+`islands` m² (default 6) mostly enclosed by one region join it (crate tops, props; `islands = 0` keeps them), and
+outlines are straightened to `simplify` m (default 0.3) without closing the thin lines between two regions. A ramp
+cut into pieces around a hole gives each piece its own stretch of the climb.
+
 Look at `heights_check.png` (every region outlined and named with its height, the drop edges) before you build.
 A plan with the overlay over textures decodes too, but its dark wall cut lines (a lintel over a doorway or a stair
 mouth included) separate regions like walls; `--mode heights` on the top view is the cleanest. Glyphs and labels over
@@ -1479,12 +1520,17 @@ a render of it **looks like** its screenshot, so use this loop for every shot:
 
 1. **Build the footprint first** (kit.trace with your best guess at the floors), then `ops.build()`.
 2. **Find the camera.** `ref.shot_locate{shot = "s1.png", fov = 90, search = {box = {x0, z0, x1, z1}}}`
-   ray-casts the build from walkable floor positions (eye 1.7 m up) and matches its edges against the
+   ray-casts the build from eye height (1.7 m) over floor a player reaches from the spawns (not roofs, rock
+   ledges or prop tops; `search.reachable = false` searches those too) and matches its edges against the
    shot's. It returns `best` and `poses` (`{x, y, z, yaw, pitch, fov, floor, score}`; yaw 0 = +Z,
-   90 = +X), and `out` writes shot | build | edges. **Always give `search.box`** (the area the shot shows,
-   read off the overhead, about 30 x 30 m) and, when you can tell, `search.yaw = {heading, 45}`. The
-   whole-level search can lock onto a look-alike corridor elsewhere. Check the result by eye in `out`:
-   the build panel must show the same space.
+   90 = +X), `storeys` (the best pose on each floor height it compared), and `out` writes shot | build |
+   edges. **Always give `search.box`** (the area the shot shows, read off the overhead, about 30 x 30 m)
+   and, when you can tell, `search.yaw = {heading, 45}`. The whole-level search can lock onto a look-alike
+   corridor elsewhere. **Where storeys stack** (bases with several floors, tunnels under a canyon), give
+   `search.floor` = the floor the shot was taken on (a y, matched within 0.75 m, or a band `{low, high}`):
+   a recreation that differs from the original can match a look-alike storey better than the right one.
+   The `note` says when two storeys score about the same. Check the result by eye in `out`: the build
+   panel must show the same space.
 3. **Concept art and painted mockups.** Edges are unreliable on these, so set the pose by hand. Use the
    overhead to place the camera where the shot's vanishing lines meet the floor plan. A standing eye is
    1.7 m, so the horizon row is at eye height. Take the yaw from the room's visible walls, and the
@@ -1534,12 +1580,18 @@ flat slabs. These options keep the footprint you traced and cover it with rough 
 - `boulders = n` or `{density = per 100 m², size = {min, max}}` rests boulders at the walls' feet. `rock_detail = true`
   adds the kit's rock formations. Both keep clear of doorways, hosted ramps and stairs, and the trace's `keep_clear`
   polylines (for example a cart route).
+- `organic_budget = n` on a rock region fits that region's rock to n seen facets of its own; `false` keeps its full
+  facets (see the lightmap surface cap under Pitfalls).
 - `kit.rock_mass{poly, y0, y1}` raises a mesa, outcrop or buttress from an outline: a talus apron (`talus`, metres),
-  rounded strata that step in with ledges, and a rim of varied height. Use it instead of stacked prisms.
+  rounded strata that step in with ledges, and a rim of varied height. Use it instead of stacked prisms. A `band`
+  you give holds at every height, so it sets the strata count of a tall mass too (high strata drop rows instead of
+  thickening).
 
 The rock is detail over the traced air, so the build stays sealed. The floor keeps the outline within 0.35 m (each
-region's `rock.foot` reports it). Rock regions default to `material = "rock"`. Every piece is tagged `kit.zone`,
-`kit.role` and `kit.purpose`.
+region's `rock.foot` reports it). A wall skin stands on the floor actually under it: the kit samples that floor along
+each wall before it builds the rock (a ramp's slope, a dip, a fill beside the wall; a thin slab such as a deck is
+passed over), so skins on sky ramps and sloped yards neither float nor sink. Rock regions default to
+`material = "rock"`. Every piece is tagged `kit.zone`, `kit.role` and `kit.purpose`.
 
 ```lua
 -- sample: trace-organic
@@ -1573,8 +1625,11 @@ heights stay exactly as traced, and you get what a generated level gets:
 - Regions that share a wall are joined; each traced doorway is a link at its traced place, and the detail pass
   frames it.
 - Ramps and stairs that are rectangles along `climb` are built by `kit.ramp` / `kit.stairs`, with stringers and
-  handrails. A flight that "serves no route" (it climbs into a wall, or its foot or top is blocked) is still built,
-  but `trace.warnings` names it. Fix the plan: move the stairs, or open the wall it ends in.
+  handrails. A flight that "serves no route" (it climbs into a wall, its foot or top is blocked, or its top leads
+  nowhere) is still built, but `trace.warnings` and the script log name the region and why. It is built with
+  `purpose = "report"` (its `kit.purpose_mode` tag), so `level.audit` keeps reporting it (`purpose_failed` /
+  `purpose_unread`) until it serves a route. Fix the plan: move the stairs, give the top a floor that leads on, or
+  open the wall it ends in.
 - **Ramps of any shape.** A `kind = "ramp"` region may have any outline (a corridor that flares as it climbs, a
   curved or wedge-shaped landing): its floor is one plane from `floor[1]` along `climb` to `floor[2]` across the
   whole outline, its walls follow the outline, and when it stands on its own (not inside a room) its ceiling runs
@@ -1667,7 +1722,7 @@ materials, light colours and props. Carry them into the build with three readers
   `"rck"` or `category =` narrows the library. `repeats` gives the UV scale: a crop spanning S metres
   wants S / repeats metres per repeat.
 - `ref.shot_lighting{shot, crop?}` returns `light_color`, `accent_color` (e.g. red emergency lamps),
-  `intensity` (about 2.5 x the shot's mean brightness, 0.4-2), `ambient_color`, `fog_color` and a
+  `intensity` (about 4.5 x the shot's mean brightness, 0.4-2, sized for the kit's short stock-style lights), `ambient_color`, `fog_color` and a
   `summary` ("warm overall, mean 0.39: bright pale orange key 0.78 ..., dark black ambient 0.07").
 - `kit.dress_trace{trace = tr, regions = {name = {...}}, ambient = L, fog = L}` dresses each traced region
   without moving a wall or floor: `floor` / `wall` / `ceiling` / `trim` textures (the region's pillars and
@@ -1675,11 +1730,35 @@ materials, light colours and props. Carry them into the build with three readers
   accent lights), `details = {pillars, beams, pipes, railings (deck edges), frames (openings), machinery}`,
   `props = "industrial"` (a kit.dress theme) or `{{class = "Ultor Crate Small", count = 3}}`. `"*"` styles
   every region not listed. Detail and objects only: the level stays sealed. Failed parts are warnings.
-  A region open to the sky is lit as one outdoor space along its traced outline (a few strong lights on its
+  Invisible collision helpers keep their texture: a traced flight's collision ramp over its steps stays
+  invisible, so the steps show (and the heights render reads them) as stairs. A region open to the sky is lit as one outdoor space along its traced outline (a few strong lights on its
   edges), however many air pieces it is built from. Do not dim outdoor regions afterwards to fix a glare:
   check `glacier-cli render --mode lightmaps` first, and lower `light.intensity` or drop `light.spacing`.
+  Lighting per region:
+  - `light = {color?, intensity?, spacing?, fixture?, accents?}` asks for the dresser's key lights when it gives
+    a `color`, `intensity` or `spacing`, or a `fixture` other than `false` (`light = {}` or `true`: the defaults).
+  - `fixture = false` means bare lights, no lamp meshes. On its own (`light = {fixture = false}`) it asks for no
+    lights at all; with `lighting = L` the lights from `L` are bare.
+  - `intensity` is the placed `on_intensity` of every light the region gets, the short glow lights at outdoor
+    fixtures included, so `intensity = 0.25` really dims an outdoor region. Without it the outdoor plan sizes
+    its own (1-2, glows 1).
+  - `light = false` turns the region's lights off, even under `"*"` or with a `lighting` table: no key lights,
+    no accents.
 - `ref.side_by_side{shot, render, out}` puts the shot and a render of the build (glacier-cli render with
   the shot's camera) side by side with both lighting summaries; iterate until they read alike.
+- **Exposure, as a number.** `ref.shot_exposure{shot, pose}` (and `exposure` in every lit `ref.shot_compare`)
+  sorts the shot's and the lit build's pixels by the build's own geometry from the pose into floor, wall,
+  ceiling and open sky and compares each band's luminance in stops: `error` (the share-weighted mean |stops|)
+  is the number to drive down, `bands` say where, `advice` says what to change. Locate the pose first (a
+  shot_compare score above about 0.35). Bake before you judge (`ops.light()`).
+- **Baked lighting, as numbers.** `spatial.lighting{region?}` reads the baked lightmaps of the room shells:
+  floor / wall / ceiling luminance, `wall_to_floor`, `ceiling_to_floor`, `upper_to_lower_wall` and the
+  variation `cv`. Stock indoor rooms read about 0.38 luminance, cv 0.4-0.6, walls 0.65-0.9 and ceilings
+  0.6-0.9 of the floor; an even fill reads cv under 0.25 with pale upper walls.
+- **The sky.** `ref.match_sky{shot, crop? | pose?}` ranks the stock sky setups (the stock levels' sky rooms,
+  with their fog and ambient) by the colour of the shot's sky; give the result to
+  `kit.dress_trace{sky = m}` (it puts the sky's textures on the level's sky rooms and show-sky faces, and the
+  shot's sky colour on the fog colour unless `fog` is given) or `kit.sky_room{texture = m}`.
 
 ```text
 -- theme and dress a trace from its shots (Lua; needs your own screenshots, so it is not a runnable sample)
@@ -1921,7 +2000,7 @@ and give the reason in your report.
 
 | check / kind | what it means | fix |
 |---|---|---|
-| `props/sunk`, `floating`, `in_wall` | A clutter object, item, mesh or prop-sized detail box (not rock) is one of these: <br>• sunk: the floor is over 0.15 m above its real mesh base. <br>• floating: its base is over 0.3 m above the floor (items 1.2 m). <br>• in_wall: it pushes into a wall. <br>Bounds include the mesh's stored offset, so a stock barrel whose origin is its centre, placed at floor height, is half sunk. | Move it by the amount given. |
+| `props/sunk`, `floating`, `in_wall` | A clutter object, item, mesh or prop-sized detail box (not rock) is one of these: <br>• sunk: the floor is over 0.15 m above its real mesh base. <br>• floating: its base is over 0.3 m above the floor (items 1.2 m). <br>• in_wall: it pushes into a wall. <br>Bounds include the mesh's stored offset, so a stock barrel whose origin is its centre, placed at floor height, is half sunk. <br>A detail piece is measured along its own length against its own bottom (a sloped rail or trim over a sloped deck reads its real gap), and one held at both ends along its own axis (a rail between posts, a girder hung between ribs, a rib standing on a sill under a band) or hung flush on a wall is supported, never floating or sunk. | Move it by the amount given, or hold it at both ends. |
 | `props/spawn_height` | A respawn or the Player Start is in solid or under 0.5 m above the floor (the `SpawnHeight` lint). | Stand it 1 m up. |
 | `props/random` | The intent layer reads the prop as one of these: <br>• a rock on a built floor <br>• scattered rubble <br>• cover that blocks no sightline | Set it against a wall or edge, or on a sightline. |
 | `props/in_doorway`, `on_stairs`, `lone` | A prop stands in a doorway or on a flight. Or a floor prop stands alone: no wall within 2.5 m and no other prop within 4 m. | Move or group it. |
@@ -2196,8 +2275,23 @@ return string.format("%d zones, %d holes, %d lint problems; %s (%d failing) -> %
   they are saved full-bright, which draws exactly like a face without a surface, so `unlit_faces` from
   `level.stats()`, the save log and `lint` matches the build's count.
   The kit's organic rock spends from one level-wide budget (`kit.defaults.organic_budget`, 14,000 seen
-  facets; `organic_view` 5 m of full facets over the floor, `organic_far` 3x coarser above); railings,
-  silos and other round detail are not in it, so thin those out when `unlit_faces` is not 0.
+  facets, a seen facet being about 0.45 of a built face). A `kit.trace` or `kit.rock_mass` call gets 0.6 of
+  what is left. When its rock does not fit that share, the kit builds the rock's hulls, measures them and cuts
+  them coarser by one factor until they fit. The rock then lands at the share (`trace.rock_budget`: `seen_estimate`,
+  `allowance`, `fit`, `steps`), so halving the budget halves the rock. If even the coarsest cut does not fit
+  (6x: view band 2.5x, far rock 5x, foot 2.5x with fewer scree heaps), the trace warns. Walls traced as many short
+  spans have a floor of their own: every span keeps at least one cell per tier. Coarse cells keep their relief: each cell's middle row bulges so every
+  facet leans 10 to 22 degrees, and coarse rock still passes the audit's rock check. `organic_view` (5 m of full
+  facets over the foot zone) and `organic_far` (3x coarser above) only decide where the facets go. While the
+  budget binds, the fit keeps the total at the share. A `kit.trace` region or a `kit.rock_mass` call may carry
+  its own `organic_budget` (seen facets fitted on their own, for example finer rock in a near canyon) or
+  `organic_budget = false` (full facets).
+  Round and repeated detail spends from `kit.defaults.detail_budget` (24,000; nil or false = off). Pipe sides,
+  flanges and brackets, railing posts and balusters, cylinder pillars and round props stay as they are near the
+  floor below them. They are cut 2x coarser from 2 m + `organic_view` above it and 3x coarser 8 m higher. Once
+  the level's surface estimate (half the faces of all its brushes) reaches `detail_budget`, everything is cut 2x
+  (3x from 1.3x the budget). Sides you give explicitly are kept. A detail record's `coarse` says how far it was
+  cut. The pressure is read when the call runs, so build the big rock and structure first.
 - **Stock clutter meshes have their origin at their centre:** `level.place{kind = "clutter", ...}` at a floor
   point sinks half the mesh (an Ultor crate about 0.46 m). Pass `seat = true` to stand it on that point
   (needs the RF install for the mesh bounds).

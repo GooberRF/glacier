@@ -43,6 +43,11 @@ internal static class ModulesCli
             throw new UsageException("--top and --size apply to 'modules sheet'.", Verb);
         }
 
+        if (sub != "harvest" && a.Stock)
+        {
+            throw new UsageException("--stock applies to 'modules harvest'.", Verb);
+        }
+
         if (sub != "list" && a.IncludeRejected)
         {
             throw new UsageException("--include-rejected applies to 'modules list'.", Verb);
@@ -89,7 +94,7 @@ internal static class ModulesCli
         string? rf = CorpusConfig.Resolve(null, a.RfDir, a.NoInstall, env.GetEnvironmentVariable, env.RepoRoot()).RfInstall;
         int jobs = a.Jobs ?? Math.Max(1, Environment.ProcessorCount - 1);
         (ModuleHarvestReport report, JsonObject result) = ModuleLibraryCommands.Harvest(
-            source, opt("--sources"), a.Roots.FirstOrDefault(), a.Out, opt("--group"), rf, jobs,
+            source, opt("--sources"), a.Roots.FirstOrDefault(), a.Out, opt("--group"), rf, jobs, a.Stock,
             line => stderr.WriteLine($"glacier-cli: {line}"), env.GetEnvironmentVariable, CancellationToken.None);
         if (a.Json)
         {

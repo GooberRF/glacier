@@ -54,10 +54,11 @@ public static class SpatialQueries
         ("setpieces", "Set pieces: bridges (span, width, gap width and depth, space below), landmarks (height), atria, largest spaces; args max."),
         ("purpose", "Function checks: bridges and flights that serve no route, route ledges, area ways out, misplaced rocks, orphan cover, hidden landmarks; args max."),
         ("locations", "Actionable locations of one kind (chokepoints, pockets, bare_cells, exposed_spawns, …): args kind, max."),
+        ("lighting", "Baked lighting from the stored lightmaps: floor, wall and ceiling luminance, their ratios and variation, per room and overall; args region or around + radius, max (rooms, default 20), min_floor (m², default 20)."),
     };
 
     /// <summary>The operations that only need the face BVH (instant; no floor lattice).</summary>
-    public static IReadOnlySet<string> PointOps { get; } = new HashSet<string>(StringComparer.Ordinal) { "raycast", "los", "point_info", "clearance" };
+    public static IReadOnlySet<string> PointOps { get; } = new HashSet<string>(StringComparer.Ordinal) { "raycast", "los", "point_info", "clearance", "lighting" };
 
     private sealed record CacheEntry(long ObjectsKey, int MaxSamples, bool Links, string Freshness, bool Textures, SpatialAnalysis Analysis);
 
@@ -114,13 +115,14 @@ public static class SpatialQueries
         op = (op ?? string.Empty).Trim().ToLowerInvariant();
         if (PointOps.Contains(op))
         {
-            SpatialWorld w = SpatialWorld.For(level.Geometry);
+            SpatialWorld? w = op == "lighting" ? null : SpatialWorld.For(level.Geometry);
             JsonObject r = op switch
             {
-                "raycast" => w.Raycast(Point(args, "from", true)!.Value, Point(args, "dir", true)!.Value, Number(args, "max") ?? 200),
-                "los" => LosResult(w, Point(args, "a", true)!.Value, Point(args, "b", true)!.Value),
-                "point_info" => w.PointInfo(Point(args, "pos", true)!.Value, TerrainGround.Of(level.Rfl)),
-                _ => w.Clearance(Point(args, "pos", true)!.Value, Str(args, "profile") ?? "player"),
+                "raycast" => w!.Raycast(Point(args, "from", true)!.Value, Point(args, "dir", true)!.Value, Number(args, "max") ?? 200),
+                "los" => LosResult(w!, Point(args, "a", true)!.Value, Point(args, "b", true)!.Value),
+                "point_info" => w!.PointInfo(Point(args, "pos", true)!.Value, TerrainGround.Of(level.Rfl)),
+                "lighting" => BakedLighting.Measure(level.Geometry, BakedLighting.Pages(level.Rfl), Lighting.Alpine.AlpineLightmapAtlas.FromLevel(level.Rfl), Region(args), (int)(Number(args, "max") ?? 20), Number(args, "min_floor") ?? 20, ct),
+                _ => w!.Clearance(Point(args, "pos", true)!.Value, Str(args, "profile") ?? "player"),
             };
             r["geometry"] = level.Freshness.ToJson();
             return r;
@@ -255,7 +257,7 @@ public static class SpatialQueries
 
     /// <summary>The level of an editor document with its freshness, for the editing hosts (<paramref name="state"/>: built, preview, stale, none).</summary>
     public static SpatialLevel DocumentLevel(EditorDocument doc, string state, Func<string, (int, int)?>? textureSize, Geometry? fresh = null, string? freshKind = null,
-        Func<string, Editing.TextureGrain>? textureGrain = null)
+        Func<string, Editing.TextureGrain>? textureGrain = null, Func<string, Editing.TextureGrain>? texturePattern = null)
     {
         GeometryFreshness f = fresh is not null
             ? new GeometryFreshness(state, freshKind ?? "preview", $"Measured on a fresh {freshKind ?? "preview"} build made for this query (not applied to the level).")
@@ -266,6 +268,6 @@ public static class SpatialQueries
                 _ => null,
             });
         SpatialLevel level = SpatialLevel.FromDocument(doc, fresh, f);
-        return textureSize is null ? level : level.WithTextureSize(textureSize, textureGrain);
+        return textureSize is null ? level : level.WithTextureSize(textureSize, textureGrain, texturePattern);
     }
 }

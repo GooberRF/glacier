@@ -84,7 +84,7 @@ This covers UI strings, dialogs, CLI output and help, `docs/help.html`, error me
 
 ## Changelog
 [docs/changelog.md](docs/changelog.md) is maintained per release in Alpine Faction's changelog style.
-- **Headings:** `Version X.Y.Z (Beta N): Released Mon-DD-YYYY`, or `Not yet released` until then. Under it come `###` groups (Major features, Minor features, Bug fixes, …), each with the author's handle line.
+- **Headings:** `Version X.Y.Z-<git short sha> (Beta N): Released DD-MM-YYYY` once released (e.g. `Version 1.2.0-57a2d35 (Beta 3): Released 27-07-2026`), and `Version X.Y.Z (Beta N): Not yet released` until then. Under it come `###` groups (Major features, Minor features, Bug fixes, …), each with the author's handle line.
 - **One bullet per user-visible change, written as the outcome:**
   - what the user can now do, or what now works;
   - not how it was implemented, and not which internal task produced it;

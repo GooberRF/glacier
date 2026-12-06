@@ -65,7 +65,7 @@ public sealed class McpServerTests
         }
 
         string payload = listed.ToJsonString();
-        Assert.True(payload.Length <= 36 * 1024, $"tools/list is {payload.Length} characters (limit 36 KB).");
+        Assert.True(payload.Length <= 40 * 1024, $"tools/list is {payload.Length} characters (limit 40 KB).");
 
         foreach (ToolSpec spec in ToolCatalog.All)
         {

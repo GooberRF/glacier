@@ -13,7 +13,7 @@ namespace Ged.Core.Assets;
 public sealed class TextureSizeLookup
 {
     private readonly AssetVfs? _vfs;
-    private readonly ConcurrentDictionary<string, (int W, int H, Editing.TextureGrain Grain)?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int W, int H, Editing.TextureGrain Grain, Editing.TextureGrain Pattern)?> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A lookup over <paramref name="vfs"/>; with no library mounted every size is unknown.</summary>
     public TextureSizeLookup(AssetVfs? vfs)
@@ -49,15 +49,29 @@ public sealed class TextureSizeLookup
         return _cache.GetOrAdd(textureName, Decode) is { } d ? d.Grain : null;
     }
 
+    /// <summary>
+    /// The direction the bands of <paramref name="textureName"/> run, at any size (<see cref="Editing.TextureGrains.Pattern"/>:
+    /// how it is laid along a thin member), or null when it does not resolve or decode.
+    /// </summary>
+    public Editing.TextureGrain? GetPattern(string? textureName)
+    {
+        if (_vfs is null || string.IsNullOrEmpty(textureName))
+        {
+            return null;
+        }
+
+        return _cache.GetOrAdd(textureName, Decode) is { } d ? d.Pattern : null;
+    }
+
     /// <summary>The size of <paramref name="textureName"/>, or <paramref name="fallback"/> when it is unknown.</summary>
     public (int W, int H) GetOrDefault(string? textureName, (int W, int H) fallback) => Get(textureName) ?? fallback;
 
-    private (int W, int H, Editing.TextureGrain Grain)? Decode(string name)
+    private (int W, int H, Editing.TextureGrain Grain, Editing.TextureGrain Pattern)? Decode(string name)
     {
         try
         {
             return _vfs!.LoadTexture(name) is { Width: > 0, Height: > 0 } d
-                ? (d.Width, d.Height, Editing.TextureGrains.Of(d.Width, d.Height, Editing.TextureGrains.Measure(d.Primary)))
+                ? (d.Width, d.Height, Editing.TextureGrains.Of(d.Width, d.Height, Editing.TextureGrains.Measure(d.Primary)), Editing.TextureGrains.Pattern(d.Primary))
                 : null;
         }
         catch (Exception)

@@ -159,6 +159,158 @@ public sealed partial class ScriptRef
         };
     }
 
+    [ScriptDoc("Picks the stock sky (textures, fog, ambient) closest in colour to a shot's sky pixels (crop, polygon, pose or the top quarter); returns {best, matches, sky, fog_color} for kit.dress_trace{sky = ...}.",
+        Example = "local m = ref.match_sky{shot = \"shot1.png\", crop = {0, 0, 640, 120}} print(m.best.name, m.best.texture)", Since = 2)]
+    [ScriptOptions(nameof(ScriptOptionSets.RefMatchSky))]
+    public Dictionary<string, object?> MatchSky(ScriptArgs args)
+    {
+        const string Api = "ref.match_sky";
+        args = Need(Api, args);
+        args.RejectUnknown(ScriptOptionSets.RefMatchSky);
+        RefImage img = Shot(Api, args);
+        int n = args.Int(Api, "n", 3);
+        if (n is < 1 or > 8)
+        {
+            throw new ScriptApiException($"{Api}: n must be 1 to 8 (got {n}).");
+        }
+
+        // The sky pixels: a crop or polygon, else the pixels the build leaves open from a pose, else the top quarter.
+        int[] rect;
+        Func<int, int, bool>? inside = null;
+        string how;
+        if (args.Has("crop") || args.Has("polygon"))
+        {
+            (rect, inside) = Region(Api, args, img);
+            how = args.Has("crop") ? "crop" : "polygon";
+        }
+        else if (args.Has("pose"))
+        {
+            ShotScene scene = Scene(Api);
+            ShotPose pose = Pose(Api, args, scene, args.Number(Api, "eye", 1.7));
+            const int Side = 160;
+            int vh = Math.Max(8, Side * img.Height / Math.Max(1, img.Width));
+            ShotScene.View v;
+            using (_ctx.EnterHostOperation())
+            {
+                v = scene.Perspective(pose, Side, vh);
+            }
+
+            rect = new[] { 0, 0, img.Width, img.Height };
+            inside = (x, y) =>
+            {
+                int i = (Math.Min(vh - 1, y * vh / img.Height) * Side) + Math.Min(Side - 1, x * Side / img.Width);
+                return float.IsPositiveInfinity(v.Depth[i]) || v.Sky[i];
+            };
+            how = "open in the build from the pose";
+        }
+        else
+        {
+            rect = new[] { 0, 0, img.Width, Math.Max(1, img.Height / 4) };
+            how = "the picture's top quarter";
+        }
+
+        double r = 0, g = 0, b = 0;
+        long count = 0;
+        int step = Math.Max(1, (int)Math.Sqrt((double)rect[2] * rect[3] / 200_000));
+        for (int y = rect[1]; y < rect[1] + rect[3]; y += step)
+        {
+            for (int x = rect[0]; x < rect[0] + rect[2]; x += step)
+            {
+                if (inside is not null && !inside(x, y))
+                {
+                    continue;
+                }
+
+                (byte pr, byte pg, byte pb) = img.At(x, y);
+                r += pr;
+                g += pg;
+                b += pb;
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            throw new ScriptApiException($"{Api}: no sky pixels to read ({how}).", "Give crop = {x, y, w, h} over the sky in the shot, or a pose from which the build shows open sky.");
+        }
+
+        double[] mean = { r / count, g / count, b / count };
+        AssetVfs vfs = _ctx.Assets ?? throw new ScriptApiException($"{Api}: no texture library is mounted.", "Run with an install (glacier-cli --rf-dir, or the editor's game folder) so the stock skies can be compared.");
+        List<StockSkies.Match> ranked;
+        using (_ctx.EnterHostOperation())
+        {
+            ShotMaterials.Library lib = ShotMaterials.LoadLibrary(vfs, AppPaths.CacheDirectory, _ctx.Cancellation);
+            var byName = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < lib.Names.Length; i++)
+            {
+                byName.TryAdd(System.IO.Path.GetFileName(lib.Names[i]), lib.MeanRgb[i]);
+            }
+
+            ranked = StockSkies.Rank(mean, t => byName.TryGetValue(t, out double[]? m) ? m : null);
+        }
+
+        if (ranked.Count == 0)
+        {
+            throw new ScriptApiException($"{Api}: none of the stock sky textures is in the mounted library.", "Mount a Red Faction install (glacier-cli --rf-dir).");
+        }
+
+        static Dictionary<string, object?> Row(StockSkies.Match m) => new(StringComparer.Ordinal)
+        {
+            ["name"] = m.Sky.Name,
+            ["look"] = m.Sky.Look,
+            ["texture"] = m.Sky.Texture,
+            ["textures"] = new[] { m.Sky.Texture }.Concat(m.Sky.Others).ToArray(),
+            ["levels"] = m.Sky.Levels,
+            ["fog_color"] = m.Sky.Fog,
+            ["fog_far"] = m.Sky.FogFar,
+            ["ambient_color"] = m.Sky.Ambient,
+            ["score"] = m.Score,
+            ["distance"] = m.Distance,
+            ["mean_rgb"] = m.MeanRgb,
+            ["brightness"] = m.Brightness,
+        };
+
+        double lum = ((0.2126 * mean[0]) + (0.7152 * mean[1]) + (0.0722 * mean[2])) / 255.0;
+        int[] fog = mean.Select(c => (int)Math.Round(c)).ToArray();
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["best"] = Row(ranked[0]),
+            ["matches"] = ranked.Take(n).Select(m => (object?)Row(m)).ToArray(),
+            ["sky"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["mean_rgb"] = mean.Select(c => Math.Round(c, 1)).ToArray(),
+                ["brightness"] = Math.Round(lum, 3),
+                ["pixels"] = how,
+            },
+            ["fog_color"] = fog,
+            ["use"] = "kit.dress_trace{sky = this} puts best.textures on the level's sky rooms and the shot's sky colour on its fog (fog_color); kit.sky_room{texture = best.texture} for a new sky.",
+        };
+        if (Out(Api, args, required: false) is { } o)
+        {
+            byte[] png;
+            List<ShotMaterials.Match> sheet = ranked.Take(n).Select(m => new ShotMaterials.Match(m.Sky.Texture, m.Score, m.Distance, 1, m.MeanRgb)).ToList();
+            using (_ctx.EnterHostOperation())
+            {
+                png = ShotMaterials.ContactSheet(img, rect, inside, sheet, name =>
+                {
+                    try
+                    {
+                        return vfs.LoadTexture(name)?.Primary;
+                    }
+                    catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
+                    {
+                        return null;
+                    }
+                });
+            }
+
+            Write(Api, o, png);
+            result["path"] = o;
+        }
+
+        return result;
+    }
+
     [ScriptDoc("Writes the reference shot and a render of the build side by side at the same height, labelled, plus each one's lighting summary; returns {path, shot, render}.",
         Example = "ref.side_by_side{shot = \"shot1.png\", render = \"mine1.png\", out = \"pair1.png\"}", Since = 2)]
     [ScriptOptions(nameof(ScriptOptionSets.RefSideBySide))]
@@ -285,6 +437,16 @@ public static partial class ScriptOptionSets
         new("render", "string", null, "Required: a render of the build from the matching camera (glacier-cli render --camera= --look= --hfov)."),
         new("out", "string", null, "Required: the .png to write."),
         new("height", "number", "360", "The height both pictures are scaled to (64-1440 px)."));
+
+    public static readonly ScriptOptionSet RefMatchSky = new("ref.match_sky",
+        new("shot", "string", "the current picture", "The screenshot showing the sky (does not change ref's current picture)."),
+        new("path", "string", "the current picture", "Same as shot."),
+        new("crop", "{x, y, w, h}", "the top quarter", "The sky in source pixels."),
+        new("polygon", "{{x, y}, ...}", "none", "Instead of crop: only the pixels inside this outline (the sky between rims)."),
+        new("pose", "table", "none", "Instead of crop: the shot's pose ({x, y?, z, yaw, pitch?, fov?}); the sky is what the build leaves open from it (build the level first)."),
+        new("eye", "number", "1.7", "With pose: eye height over the floor when pose.y is not given."),
+        new("n", "number", "3", "How many setups to list (1-8)."),
+        new("out", "string", "none", "Write a contact sheet .png: the sky pixels beside the ranked sky textures."));
 
     public static readonly ScriptOptionSet RefShotLighting = new("ref.shot_lighting",
         new("shot", "string", "the current picture", "The screenshot or render to read (does not change ref's current picture)."),

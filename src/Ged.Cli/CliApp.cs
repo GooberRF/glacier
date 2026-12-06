@@ -1135,6 +1135,16 @@ internal static class CliApp
             args["region"] = List("--region", region, 6);
         }
 
+        if (Opt("--margin") is { } margin)
+        {
+            args["margin"] = Number("--margin", margin);
+        }
+
+        if (Opt("--range") is { } range)
+        {
+            args["range"] = List("--range", range, 2);
+        }
+
         if (Opt("--mode") is { } mode)
         {
             args["mode"] = mode;
@@ -1827,6 +1837,21 @@ internal static class CliText
         if (S(x, "mapping") is { } mapping)
         {
             o.WriteLine($"  {mapping}");
+        }
+
+        if (x["imageWorld"] is JsonNode iw && x["origin"] is JsonArray org)
+        {
+            // The exact framing: what the whole image covers, its top-left corner and the scale, and the margin used.
+            string V3(JsonNode? a) => string.Join(", ", (a as JsonArray ?? new JsonArray()).Select(v => v is JsonValue jv && Number(jv) is double d ? d.ToString("0.####", CultureInfo.InvariantCulture) : "?"));
+            o.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  framing: {S(x, "framedOn")}, margin {D(x, "margin"):0.###}; image covers ({V3(iw["min"])}) to ({V3(iw["max"])}); origin (top-left) ({V3(org)}); {D(x, "worldPerPixel"):0.######} m/px"));
+        }
+
+        if (x["heights"] is JsonNode hz && hz["range"] is JsonArray hr && hr.Count == 2
+            && hr[0] is JsonValue h0 && Number(h0) is double lo && hr[1] is JsonValue h1 && Number(h1) is double hi)
+        {
+            o.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  heights: colour range {lo:0.##} to {hi:0.##} m ({(S(hz, "rangeSource") == "range" ? "fixed by --range" : "from the reachable floor")}; floor {S(hz, "floor")}), {hz["ramps"]?.AsArray().Count ?? 0} ramp(s), {hz["stairs"]?.AsArray().Count ?? 0} stair flight(s), {hz["drops"]?.AsArray().Count ?? 0} drop(s)"));
         }
 
         if (x["notes"] is JsonArray notes)

@@ -80,7 +80,7 @@ float4 PSMain(VSOut i) : SV_Target
     // per-batch scroll velocity * animation time. Lightmap UV (uv2) is unaffected.
     float2 duv = i.uv + Scroll * Params.w;
     float4 baseC = Tex0.Sample(Samp, duv);
-    float3 lm = (HasLightmap != 0) ? Tex1.Sample(Samp, i.uv2).rgb : float3(0.5, 0.5, 0.5);
+    float3 lm = ((HasLightmap & 1u) != 0u) ? Tex1.Sample(Samp, i.uv2).rgb : float3(0.5, 0.5, 0.5);
     float3 outc;
     if (mode == 1)       outc = baseC.rgb * lm * Params.y;   // textures x lightmap 2x
     else if (mode == 2)  outc = lm * Params.y;               // just lightmaps
@@ -88,7 +88,7 @@ float4 PSMain(VSOut i) : SV_Target
     else if (mode == 4)  outc = float3(0.82, 0.82, 0.88);    // wireframe flat
     else                 outc = baseC.rgb;                   // just textures
     outc *= Tint.rgb;
-    outc = ApplyFog(outc, i.wp);
+    if ((HasLightmap & 2u) == 0u) outc = ApplyFog(outc, i.wp); // bit 2: the sky room draws unfogged
     float a = baseC.a * Tint.a * Params.x;
     return float4(outc, a);
 }
@@ -384,7 +384,7 @@ void main()
     int mode = int(Params.z);
     vec2 duv = vUv + Scroll * Params.w;
     vec4 baseC = texture(Tex0, duv);
-    vec3 lm = (HasLightmap != 0u) ? texture(Tex1, vUv2).rgb : vec3(0.5, 0.5, 0.5);
+    vec3 lm = ((HasLightmap & 1u) != 0u) ? texture(Tex1, vUv2).rgb : vec3(0.5, 0.5, 0.5);
     vec3 outc;
     if (mode == 1)      outc = baseC.rgb * lm * Params.y;
     else if (mode == 2) outc = lm * Params.y;
@@ -392,7 +392,7 @@ void main()
     else if (mode == 4) outc = vec3(0.82, 0.82, 0.88);
     else                outc = baseC.rgb;
     outc *= Tint.rgb;
-    outc = ApplyFog(outc, vWp);
+    if ((HasLightmap & 2u) == 0u) outc = ApplyFog(outc, vWp); // bit 2: the sky room draws unfogged
     float a = baseC.a * Tint.a * Params.x;
     fragColor = vec4(outc, a);
 }

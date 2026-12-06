@@ -47,9 +47,9 @@ public sealed class KitExampleLevelTests
 
     private static void AssertGoldenContent(EditorDocument doc)
     {
-        Assert.Equal(34, new BrushEditor(doc).Brushes.Count); // 20 + a detail lamp fixture per light (no game tables loaded)
+        Assert.Equal(56, new BrushEditor(doc).Brushes.Count); // 20 + a detail fixture per wall lamp and ceiling light (no game tables loaded)
         List<LevelObject> objects = doc.Objects.ToList();
-        Assert.Equal(14, objects.Count(o => o.Kind == LevelObjectKind.Light)); // rooms by floor area and headroom (about 2 per 100 m2), corridors every 4 m
+        Assert.Equal(48, objects.Count(o => o.Kind == LevelObjectKind.Light)); // per room: 8 wall lamps, 4 ceiling spots and their 4 ceiling glows
         Assert.Equal(6, objects.Count(o => o.Kind == LevelObjectKind.MpRespawnPoint));
         Assert.Equal(3, objects.Count(o => o.Kind == LevelObjectKind.Item));
         Assert.Equal(new[] { "Assault Rifle", "Medical Kit", "Shotgun" },
@@ -79,7 +79,7 @@ public sealed class KitExampleLevelTests
 
         ScriptRunResult r = RunExample(doc);
         Assert.True(r.Success, r.Error?.ToDisplayString());
-        Assert.Equal("brushes=34 movers=1", r.ReturnValue);
+        Assert.Equal("brushes=56 movers=1", r.ReturnValue);
         Assert.Equal(1, r.UndoNodesAdded);
         Assert.Equal(nodes + 1, doc.Undo.NodeCount);
         AssertGoldenContent(doc);
@@ -150,7 +150,7 @@ public sealed class KitExampleLevelTests
         EditorDocument doc = LevelTemplates.CreateNew(FixedDate);
         ScriptRunResult r = RunExample(doc, sharedBsp: false);
         Assert.True(r.Success, r.Error?.ToDisplayString());
-        Assert.Equal("brushes=34 movers=1", r.ReturnValue);
+        Assert.Equal("brushes=56 movers=1", r.ReturnValue);
     }
 
     [Fact]

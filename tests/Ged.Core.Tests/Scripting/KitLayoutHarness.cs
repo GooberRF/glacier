@@ -41,18 +41,33 @@ internal static class KitLayoutHarness
             ? FormattableString.Invariant($"kit.layout{{ gametype = 'payload', seed = {seed}, players = {players} }}")
             : FormattableString.Invariant($"kit.layout{{ gametype = '{gametype}', class = '{cls}', seed = {seed}, players = {players} }}");
 
-    private static ScriptExecutionLimits Limits => new() { Timeout = TimeSpan.FromSeconds(240), InstructionBudget = 4_000_000_000 };
+    /// <summary>
+    /// The run limits: the instruction budget is the deterministic runaway guard (it stops at the same point on any
+    /// machine); the wall clock is only a hang guard, far above any real run, because wall time measures how busy the
+    /// machine is as much as the script (a layout run passed 240 s of wall time with the suite running in parallel).
+    /// The speed budget is <see cref="CpuBudget"/>, on the run thread's CPU time.
+    /// </summary>
+    private static ScriptExecutionLimits Limits => new() { Timeout = TimeSpan.FromSeconds(1200), InstructionBudget = 4_000_000_000 };
+
+    /// <summary>
+    /// CPU time one layout run may take on its own thread (the old wall-clock ceiling, now measured where parallel
+    /// tests cannot inflate it): a generator regression that makes runs several times slower still fails here.
+    /// </summary>
+    public static readonly TimeSpan CpuBudget = TimeSpan.FromSeconds(240);
 
     /// <summary>Runs Lua (kit imported) on a new level; returns the document and the run.</summary>
     public static (EditorDocument Doc, ScriptRunResult Result) Run(string body)
     {
         EditorDocument doc = LevelTemplates.CreateNew(KitTestHarness.FixedDate);
-        ScriptRunResult r = ScriptTestFixture.Runner().Run(
+        ScriptRunResult? r = null;
+        TimeSpan? cpu = ThreadCpuClock.Measure(() => r = ScriptTestFixture.Runner().Run(
             new ScriptServices { Document = doc, Confirmation = new AllowAllConfirmation() },
             "local kit = ged.import('kit')\n" + body,
             new ScriptRunOptions { ChunkName = "layout-test", AllowDestructive = true, Limits = Limits },
-            new ScriptLog());
-        Assert.True(r.Success, r.Error?.ToDisplayString());
+            new ScriptLog()));
+        Assert.True(r!.Success, r.Error?.ToDisplayString());
+        Assert.True(cpu is null || cpu <= CpuBudget,
+            $"the layout run took {cpu?.TotalSeconds:0.0} s of CPU time on its thread (budget {CpuBudget.TotalSeconds:0} s; wall {r.ScriptTime.TotalSeconds:0.0} s of script time)");
         return (doc, r);
     }
 

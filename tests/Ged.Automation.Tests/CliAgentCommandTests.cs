@@ -60,7 +60,10 @@ public sealed class CliAgentCommandTests
     {
         (int code, string o, string e) = await Cli(Env(), "api", "--member", "level.brush");
         Assert.True(code == 0, e);
-        Assert.StartsWith("level.brush(args: table) -> brush", o, StringComparison.Ordinal);
+        // Both overloads: the uid lookup and the table constructor (with its options).
+        Assert.StartsWith("level.brush(", o, StringComparison.Ordinal);
+        Assert.Contains("level.brush(uid: number) -> brush", o, StringComparison.Ordinal);
+        Assert.Contains("level.brush(args: table) -> brush", o, StringComparison.Ordinal);
         Assert.Contains("Options:", o, StringComparison.Ordinal);
         Assert.Contains("    shape: string", o, StringComparison.Ordinal);
 

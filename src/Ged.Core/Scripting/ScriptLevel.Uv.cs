@@ -42,7 +42,7 @@ public sealed partial class ScriptLevel
         var issues = new List<UvQualityIssue>();
         var all = new List<UvQualityIssue>();
         JsonObject report = UvQuality.Measure(UvQuality.FacesOf(brushes, Array.Empty<string>()), t => _ctx.TextureSizeOrNull(t), all, 500);
-        report["members"] = UvMembers.Measure(brushes, t => _ctx.TextureSizeOrNull(t), t => _ctx.TextureGrainOf(t), all);
+        report["members"] = UvMembers.Measure(brushes, t => _ctx.TextureSizeOrNull(t), t => _ctx.TextureGrainOf(t), t => _ctx.TexturePatternOf(t), all);
         issues.AddRange(all.OrderByDescending(i => i.Severity * Math.Sqrt(Math.Max(1e-3, i.Extent))).Take(max));
         report["issues"] = new JsonArray(issues.Select(i => (JsonNode)i.ToJson()).ToArray());
         return ScriptSpatial.ToLua(report);
@@ -118,6 +118,7 @@ public sealed partial class ScriptLevel
             KeepFitted = options.Bool(api, "keep_fitted", true),
             TextureSize = ctx.TextureSize,
             MeasuredGrain = ctx.TextureGrainOf,
+            MeasuredPattern = ctx.TexturePatternOf,
             Members = members,
         };
         (Dictionary<(int Brush, int Face), Uv[]> plan, UvAutoAlignStats stats) = UvAutoAlign.Plan(live, opts);

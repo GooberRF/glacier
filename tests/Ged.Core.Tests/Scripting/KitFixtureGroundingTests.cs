@@ -105,7 +105,7 @@ public sealed class KitFixtureGroundingTests
             floors.Add(fy.Value);
         }
 
-        Assert.InRange(floors.Count, 3, 6);                              // about 0.5 per 100 m² of the 780 m² yard
+        Assert.InRange(floors.Count, 3, 10);                             // about 0.5 per 100 m² of the 780 m² yard, plus inner posts within 11 m of all its floor
         return floors;
     }
 
@@ -135,9 +135,9 @@ public sealed class KitFixtureGroundingTests
                 Assert.True(Math.Abs(mn.Y - fy!.Value) <= Tolerance, $"post {b.Uid} base {mn.Y:0.000} m, floor {fy:0.000} m");
                 posts.Add(fy.Value);
             }
-            else if (t.GetValueOrDefault("kit.part") == "fixture" && cx > 26)
+            else if (t.GetValueOrDefault("kit.part") == "fixture" && cx > 26 && mx.Y - mn.Y < 0.2)
             {
-                // The hall's ceiling lamps.
+                // The hall's ceiling lamps (0.15 m tall housings; its wall lamps' 0.25 m brackets are read below).
                 double? c = CeilingAbove(w, cx, mx.Y, cz);
                 Assert.True(c is not null, $"lamp {b.Uid} has no ceiling above it");
                 Assert.True(Math.Abs(mx.Y - c!.Value) <= Tolerance, $"lamp {b.Uid} top {mx.Y:0.000} m, ceiling {c:0.000} m");
@@ -145,7 +145,7 @@ public sealed class KitFixtureGroundingTests
             }
             else if (t.GetValueOrDefault("kit.part") == "fixture" && mx.Y - mn.Y > 0.2)
             {
-                // A yard wall lamp (0.25 m tall, 0.3 m deep; a post's head is 0.15 m tall): its back on the wall.
+                // A wall lamp (0.25 m tall, 0.3 m deep; a post's head is 0.15 m tall), in the yard or the hall: its back on the wall.
                 double? d = WallBehind(w, new Vec3d(cx, cy, cz));
                 Assert.True(d is not null && Math.Abs(d.Value - 0.15) <= Tolerance, $"wall lamp {b.Uid} at ({cx:0.00}, {cy:0.00}, {cz:0.00}) is {d} m from a wall");
                 wallLamps++;

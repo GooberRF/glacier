@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
+using Ged.Core;
 using Ged.Core.Modules;
 
 namespace Ged.Automation;
@@ -150,19 +151,66 @@ public static class ModuleLibraryCommands
         };
     }
 
+    /// <summary>The stock level packfiles of a Red Faction install, which a stock harvest reads (group <see cref="StockGroup"/>).</summary>
+    public static readonly IReadOnlyList<string> StockPackfiles = new[] { "levels1.vpp", "levels2.vpp", "levels3.vpp", "levelsm.vpp" };
+
+    /// <summary>The group a stock harvest writes.</summary>
+    public const string StockGroup = "stock";
+
     /// <summary>
-    /// Runs a harvest. With <paramref name="source"/> (one level or packfile) the manifest is that file alone (group
-    /// <paramref name="group"/>, root its folder); otherwise the manifest at <paramref name="manifestPath"/> (default:
-    /// <c>library/sources.json</c> beside the located library) under <paramref name="root"/> (default: the folder above
-    /// <c>library/</c>). Output defaults to the located library folder.
+    /// Where a stock harvest writes when no output folder is given: the <c>GED_MODULE_LIBRARY</c> folder when that is set,
+    /// else <c>library/modules</c> beside the program (the second place the library is looked for).
+    /// </summary>
+    public static string StockOutput(Func<string, string?>? environment = null)
+    {
+        string? env = (environment ?? Environment.GetEnvironmentVariable)(ModuleLibraryLocator.EnvironmentVariable);
+        return string.IsNullOrWhiteSpace(env) ? Path.Combine(AppPaths.BaseDirectory, "library", "modules") : Path.GetFullPath(env);
+    }
+
+    /// <summary>
+    /// Runs a harvest. With <paramref name="stock"/>, the RF install's stock level packfiles (<see cref="StockPackfiles"/>)
+    /// into group <see cref="StockGroup"/>, written to <paramref name="outDir"/> or <see cref="StockOutput"/>. With
+    /// <paramref name="source"/> (one level or packfile) the manifest is that file alone (group <paramref name="group"/>,
+    /// root its folder); otherwise the manifest at <paramref name="manifestPath"/> (default: <c>library/sources.json</c>
+    /// beside the located library) under <paramref name="root"/> (default: the folder above <c>library/</c>). Output
+    /// defaults to the located library folder.
     /// </summary>
     public static (ModuleHarvestReport Report, JsonObject Result) Harvest(
-        string? source, string? manifestPath, string? root, string? outDir, string? group, string? rfInstall, int jobs,
+        string? source, string? manifestPath, string? root, string? outDir, string? group, string? rfInstall, int jobs, bool stock,
         Action<string>? log, Func<string, string?>? environment, CancellationToken ct)
     {
         HarvestManifest manifest;
         string rootDir;
-        if (source is not null)
+        if (stock)
+        {
+            if (source is not null || manifestPath is not null || root is not null)
+            {
+                throw new AutomationException(AutomationErrorCodes.Usage, "A stock harvest reads the RF install's level packfiles: give no level, sources manifest or root with it.");
+            }
+
+            if (group is not null && !string.Equals(group, StockGroup, StringComparison.Ordinal))
+            {
+                throw new AutomationException(AutomationErrorCodes.Usage, $"A stock harvest writes group '{StockGroup}': leave out the group (got '{group}').");
+            }
+
+            if (rfInstall is null || !Directory.Exists(rfInstall))
+            {
+                throw new AutomationException(AutomationErrorCodes.Io,
+                    "A stock harvest needs the Red Faction install: pass --rf-dir <folder> or set GED_RF_DIR (the folder holding levels1.vpp).");
+            }
+
+            List<string> present = StockPackfiles.Where(p => File.Exists(Path.Combine(rfInstall, p))).ToList();
+            if (present.Count == 0)
+            {
+                throw new AutomationException(AutomationErrorCodes.Io,
+                    $"No stock level packfiles ({string.Join(", ", StockPackfiles)}) in {Path.GetFullPath(rfInstall)}: point --rf-dir or GED_RF_DIR at the Red Faction folder.");
+            }
+
+            manifest = new HarvestManifest { Sources = new[] { new HarvestSourceEntry { Include = present, Group = StockGroup } } };
+            rootDir = rfInstall;
+            outDir ??= StockOutput(environment);
+        }
+        else if (source is not null)
         {
             string full = Path.GetFullPath(source);
             if (!File.Exists(full))
@@ -232,7 +280,7 @@ public static class ModuleLibraryCommands
                 Manifest = manifest,
                 Root = rootDir,
                 OutputDir = outDir,
-                Group = source is null ? group : null,
+                Group = source is null && !stock ? group : null,
                 RfInstall = rfInstall,
                 Jobs = Math.Max(1, jobs),
                 Log = log,
@@ -244,7 +292,8 @@ public static class ModuleLibraryCommands
         }
         catch (ModuleHarvestException ex)
         {
-            throw new AutomationException(AutomationErrorCodes.PathNotAllowed, ex.Message);
+            throw new AutomationException(AutomationErrorCodes.PathNotAllowed,
+                $"{ex.Message} Give an output folder outside it with --out (MCP: out), or set {ModuleLibraryLocator.EnvironmentVariable} to one.");
         }
 
         JsonObject result = JsonNode.Parse(report.ToJson(includeTiming: true))!.AsObject();

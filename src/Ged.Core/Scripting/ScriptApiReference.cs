@@ -86,7 +86,7 @@ public static class ScriptApiReference
     /// <summary>Value types that are describable but are not part of the pinned surface listing.</summary>
     private static readonly (string Lua, Type Type, string Summary)[] ValueTypes =
     {
-        ("vec", typeof(Model.Vec3), "A 3D vector in metres: x, y, z. Construct with ged.vec(x, y, z) or pass {x, y, z} to table arguments."),
+        ("vec", typeof(Model.Vec3), "A 3D vector in metres: x, y, z, also readable as v[1], v[2], v[3] (#v is 3), the same order as the [x, y, z] arrays in JSON results. Construct with ged.vec(x, y, z) or pass {x, y, z} to table arguments."),
     };
 
     private static readonly Dictionary<Type, string> LuaTypeNames = BuildLuaTypeNames();

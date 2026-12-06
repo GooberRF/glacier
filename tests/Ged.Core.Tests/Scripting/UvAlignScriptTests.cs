@@ -63,6 +63,8 @@ public sealed class UvAlignScriptTests
         KitRun run = Run(
             "local r = level.brush{pos = {0, 2, 0}, size = {12, 4, 10}, air = true}\n" +
             "r:box_map{ppm = 64}\n" +
+            // RED's box map reads every wall the right way round: mirror the two walls along X by hand to be found.
+            "for _, f in ipairs(r.faces) do if math.abs(f.normal.z) > 0.9 then f:flip_uv('u') end end\n" +
             "local rep = level.uv_report{issues = 10}\n" +
             "local mirrored = 0\n" +
             "for _, i in ipairs(rep.issues) do if i.kind == 'mirrored' then mirrored = mirrored + 1 assert(i.pos.y == 2) end end\n" +
@@ -70,7 +72,7 @@ public sealed class UvAlignScriptTests
             "local rep2 = level.uv_report{}\n" +
             "return string.format('%.2f %d %.2f', rep.walls.handedness_major, mirrored, rep2.walls.handedness_major)");
         Assert.True(run.Result.Success, run.Result.Error?.ToDisplayString());
-        Assert.Equal("0.50 2 1.00", Ret(run));
+        Assert.Equal("0.55 2 1.00", Ret(run)); // the two 12 m walls of the 12 x 10 m room read mirrored
     }
 
     [Theory]
@@ -101,6 +103,6 @@ public sealed class UvAlignScriptTests
 
         KitRun off = Run("local kit = ged.import('kit')\nkit.defaults.uv_align = false\n" + Body);
         Assert.True(off.Result.Success, off.Result.Error?.ToDisplayString());
-        Assert.InRange(Handedness(off), 0.4, 0.7); // the world box map mirrors about half the walls
+        Assert.True(Handedness(off) > 0.95, $"box-mapped kit handedness {Handedness(off):0.00}"); // RED's box map mirrors no wall
     }
 }

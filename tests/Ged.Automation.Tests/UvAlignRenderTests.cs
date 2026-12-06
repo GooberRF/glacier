@@ -168,7 +168,7 @@ public sealed class UvAlignRenderTests
         JsonObject mOff = Measure(off, rf), mOn = Measure(on, rf);
         double handOff = mOff["walls"]!["handedness_major"]!.GetValue<double>(), handOn = mOn["walls"]!["handedness_major"]!.GetValue<double>();
         Assert.True(handOn >= 0.97, $"aligned wall handedness {handOn:0.00}");
-        Assert.True(handOff <= 0.75, $"box-mapped wall handedness {handOff:0.00}");
+        Assert.True(handOff >= 0.97, $"box-mapped wall handedness {handOff:0.00}"); // the box map follows RED's rule: no wall mirrored
         double cornerOff = mOff["seams"]!["wall_corner"]!["continuous"]!.GetValue<double>(), cornerOn = mOn["seams"]!["wall_corner"]!["continuous"]!.GetValue<double>();
         Assert.True(cornerOn > cornerOff + 0.1, $"wall corners wrapping: {cornerOff:0.00} -> {cornerOn:0.00}");
         Assert.True(mOn["slope_stretched"]!.GetValue<double>() <= mOff["slope_stretched"]!.GetValue<double>(), "alignment stretched slopes");

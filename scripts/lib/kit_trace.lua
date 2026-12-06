@@ -39,6 +39,9 @@ local KINDS = {
 }
 local KIND_LIST = "room, corridor, yard, pit, deck, ramp, stairs, canyon, cave, path"
 local ROCKY = { canyon = true, cave = true }
+-- The kit functions whose parts keep their own mapping through the trace's final UV pass (as kit.build_layout's).
+local TRACE_UV_KEEP = { trim = true, dress = true, light_room = true, wall_detail = true, frame_opening = true, ceiling_detail = true,
+  machinery = true, railing = true, catwalk = true, pipe_run = true, stair_detail = true, rock_detail = true }
 
 -- Materials: the kit.palette themes (and their aliases) give a region its floor / wall / ceiling family; metal and
 -- grate add the stock industrial family (grate with the stock grating floor and ceiling).
@@ -329,7 +332,7 @@ end
 
 ---@kit kit.trace{name?, regions, openings?, solids?, storeys?, units?, tolerance?, check?, build?, via?, lights?, detail?, material?|texture?|textures?} → trace — Builds exactly the plan given (from a reference) through the layout builder: literal zones, doorways, kit ramps/stairs, decks, paths, storeys, blocks; trims, frames, lights; rock elsewhere.
 ---@opt name: string = trace<n> — Names the plan (tags, group).
----@opt regions: table[] — Required: {name, poly = {{x, z}...}, kind = room|corridor|yard|pit|deck|ramp|stairs|canyon|cave|path, floor (ramp/stairs: {low, high}), ceiling? or height?, sky?, storey?, climb = {dx, dz} (ramp/stairs uphill), riser?, thickness? (deck), material?|texture?|textures?}. kind = path: path = {{x, z}...} centre line, width|widths, floor|floors per point (a sloped or curved ramp), split into name.1, name.2... A ramp or stairs may have any outline (one sloped floor from floor[1] at its foot to floor[2] along climb); standing on its own its ceiling runs parallel to its floor at its height (an absolute ceiling keeps it flat). Ramps, stairs and decks may lie inside another region; others overlap only as stacked storeys. Organic (detail rock over the traced air; the floor keeps the outline within 0.35 m): kind = "canyon" (open sky, 16 m, rock walls in strata that step back above 0.3 x height by lean? = 1.5 m where no other space is near, overhang?) or "cave" (rock walls with a vault and hanging rock, pillars? = count or points); organic = true on a path or room (a rough tunnel); walls = "rock" or rock_edges = {i...} (edge i runs from point i to i + 1); ground = "organic" (gentle mounds, relief? = 0.5) or "terrain" (kit.ground); boulders = count or {count?, density? (per 100 m²), size?}; rock_detail = true (kit.rock_detail); seed?. Doorways, keep_clear routes and hosted ramps stay clear; rocky regions default to material "rock".
+---@opt regions: table[] — Required: {name, poly = {{x, z}...}, kind = room|corridor|yard|pit|deck|ramp|stairs|canyon|cave|path, floor (ramp/stairs: {low, high}), ceiling? or height?, sky?, storey?, climb = {dx, dz} (ramp/stairs uphill), riser?, thickness? (deck), material?|texture?|textures?}. kind = path: path = {{x, z}...} centre line, width|widths, floor|floors per point (a sloped or curved ramp), split into name.1, name.2... A ramp or stairs may have any outline (one sloped floor from floor[1] at its foot to floor[2] along climb); standing on its own its ceiling runs parallel to its floor at its height (an absolute ceiling keeps it flat). Ramps, stairs and decks may lie inside another region; others overlap only as stacked storeys. Organic (detail rock over the traced air; the floor keeps the outline within 0.35 m): kind = "canyon" (open sky, 16 m, rock walls in strata that step back above 0.3 x height by lean? = 1.5 m where no other space is near, overhang?) or "cave" (rock walls with a vault and hanging rock, pillars? = count or points); organic = true on a path or room (a rough tunnel); walls = "rock" or rock_edges = {i...} (edge i runs from point i to i + 1); ground = "organic" (gentle mounds, relief? = 0.5) or "terrain" (kit.ground); boulders = count or {count?, density? (per 100 m²), size?}; rock_detail = true (kit.rock_detail); seed?; organic_budget? (seen facets this region's rock is fitted to on its own, or false: full facets). Doorways, keep_clear routes and hosted ramps stay clear; rocky regions default to material "rock".
 ---@opt keep_clear: {x, z}[][] = none — Routes (polylines in the plan's units, e.g. a cart route) that boulders, mounds and rock formations keep at least 1.75 m clear of.
 ---@opt seed: integer = 1 — The random stream of the organic rock (each region adds its own seed).
 ---@opt storeys: table[] = none — {name, floor, ceiling? | height?}: a storey a region joins with storey = name (its floor and ceiling defaults); stacked regions need lower ceiling <= upper floor - 0.25.
@@ -503,6 +506,13 @@ function kit.trace(t)
       else fail(api, "'" .. r.name .. "': pillars must be a count or a list of points {x, z}.") end
     end
     if r.seed ~= nil then o.seed = number(api, key .. ".seed", r.seed) end
+    if r.organic_budget ~= nil then
+      -- this region's own share of the organic budget (seen facets, fitted on its own), or false: full facets
+      if r.organic_budget ~= false and (type(r.organic_budget) ~= "number" or r.organic_budget <= 0) then
+        fail(api, "'" .. r.name .. "': organic_budget must be a number of seen facets (more than 0) or false (full facets).")
+      end
+      o.budget = r.organic_budget
+    end
     if not any then return nil end
     return o
   end
@@ -592,7 +602,7 @@ function kit.trace(t)
     local key = "regions[" .. i .. "]"
     check_keys(api .. "." .. key, r, { "name", "poly", "path", "width", "widths", "floors", "kind", "floor", "ceiling", "height", "sky", "storey",
       "climb", "riser", "thickness", "texture", "textures", "material",
-      "walls", "rock_edges", "organic", "ground", "relief", "boulders", "rock_detail", "overhang", "lean", "pillars", "seed" })
+      "walls", "rock_edges", "organic", "ground", "relief", "boulders", "rock_detail", "overhang", "lean", "pillars", "seed", "organic_budget" })
     if type(r.name) ~= "string" or r.name == "" then fail(api, key .. " needs a name.") end
     local kind = r.kind or "room"
     local org = organic_opts(r, key, kind)
@@ -683,8 +693,16 @@ function kit.trace(t)
               if L > 1e-6 then
                 for k, p in ipairs(g.poly) do
                   local d, q, s = seg_near(p, a, b)
-                  if d <= tol and s * L > 1e-4 and (1 - s) * L > 1e-4 and dist(p, a) > 1e-6 and dist(p, b) > 1e-6 and (best == nil or s < best.s) then
-                    best = { k = k, q = q, s = s, d = d }
+                  if d <= tol and dist(p, a) > 1e-6 and dist(p, b) > 1e-6 then
+                    if s * L > 1e-3 and (1 - s) * L > 1e-3 then
+                      if best == nil or s < best.s then best = { k = k, q = q, s = s, d = d } end
+                    elseif s * L > 1e-6 and (1 - s) * L > 1e-6 and budget > 0 then
+                      -- a corner within a millimetre of the wall's end is that end (no near-duplicate corner)
+                      budget = budget - 1
+                      move_all(p, s < 0.5 and a or b)
+                      snapped = snapped + 1
+                      changed = true
+                    end
                   end
                 end
               end
@@ -1328,10 +1346,19 @@ function kit.trace(t)
     end
     local ok, res = ged.try(make, "require")
     if not ok and tostring(res):find("serves no route", 1, true) then
+      -- The plan is the design, so the flight is still built, but never silently: it is built with purpose = "report"
+      -- (measured, warned, built), which its tags record, so the craft audit holds it to its purpose until it serves one.
       local why = tostring(res):match("serves no route: ([^\n]*)") or tostring(res)
-      warnings[#warnings + 1] = "'" .. g.name .. "' (traced " .. g.kind .. ") serves no route: " .. why
-      log.warn(api .. ": '" .. g.name .. "' (traced " .. g.kind .. ") serves no route: " .. why)
-      ok, res = ged.try(make, "quiet")
+      why = (why:gsub("%s*Hint:.*$", ""):gsub("%.$", ""))
+      local at = why:find("^its foot") and "foot" or "top"
+      local fix = why:find("^redundant") and "the floors it joins already meet on foot nearby, so remove the region or move it"
+        or (why:find("blocked", 1, true) and ("clear the wall or prop at its " .. at .. ", or remove the region"))
+        or ("give its " .. at .. " a floor that leads on, or remove the region")
+      local msg = "'" .. g.name .. "' (traced " .. g.kind .. ") serves no route: " .. why .. ". Built as traced with purpose = \"report\", so the craft audit"
+        .. " reports it until it serves one: " .. fix .. "."
+      warnings[#warnings + 1] = msg
+      log.warn(api .. ": " .. msg)
+      ok, res = ged.try(make, "report")
     end
     if not ok then
       note("'" .. g.name .. "': the kit's " .. (g.kind == "stairs" and "stairs" or "ramp") .. " refused its traced size (" .. tostring(res):sub(1, 120) .. "); built from the trace's own fill")
@@ -1509,40 +1536,229 @@ function kit.trace(t)
   -- mounds and resting boulders. The traced air still seals; the rock only covers its flat walls and floor.
   local rock_name = name .. "_rock"
   rec.rock_name = rock_name
-  -- The organic budget (kit_rock.lua): the skins keep full facets in the view band and coarser cells above it; when
-  -- the whole trace's rock would not fit its share of the level's budget, its far rock (and the vaults and pillars)
-  -- coarsen together. Seen facets are estimated from the cells (about 7 seen per chunk).
   local rock_view = kit.defaults.organic_view or 5
   local rock_far = kit.defaults.organic_far or 3
-  local rock_scale, band_scale = 1, 1
-  if type(kit.defaults.organic_budget) == "number" and kit.defaults.organic_budget > 0 then
-    local est_band, est_far = 0, 0
+
+  -- The skins stand on the floor actually under them: before any rock is built, each wall span's floor is sampled
+  -- every metre just inside the wall (the highest floor within 2.5 m over the region's own floor there, down to 6 m
+  -- under it; a thin slab, a deck, is passed over), so the foot follows a ramp's slope, a dip or a fill beside the
+  -- wall instead of the span's lowest end. A span on level floor keeps its single height.
+  local PR = ged.import("kit_probe")
+  local function floor_under(pr, x, z, ye)
+    local y = ye + 2.5
+    local was_air = pr:air_exact(x, y, z)
+    while y > ye - 6 do
+      local ny = y - 0.25
+      local a = pr:air_exact(x, ny, z)
+      if was_air and not a then
+        local lo, hi = ny, y
+        for _ = 1, 6 do local m = (lo + hi) / 2 if pr:air_exact(x, m, z) then hi = m else lo = m end end
+        local fy = (lo + hi) / 2
+        if not pr:air_exact(x, fy - 0.6, z) then return fy end -- solid under it: a floor, not a slab
+      end
+      was_air = a
+      y = ny
+    end
+    return nil
+  end
+  local function span_floor(pr, g, sp)
+    local n = math.max(1, math.ceil(sp.L))
+    local ss, ys, off = {}, {}, false
+    for i = 0, n do
+      local s = sp.L * i / n
+      local p = { sp.a[1] + sp.u[1] * s + sp.n[1] * 0.8, sp.a[2] + sp.u[2] * s + sp.n[2] * 0.8 }
+      local ye = g.floor_at(p)
+      ss[#ss + 1], ys[#ys + 1] = s, floor_under(pr, p[1], p[2], ye) or ye
+    end
+    -- a median of three steadies single samples (a boulder, a scree heap of a neighbouring skin)
+    local m = {}
+    for i = 1, #ys do
+      local a, b, c = ys[math.max(1, i - 1)], ys[i], ys[math.min(#ys, i + 1)]
+      m[i] = math.max(math.min(a, b), math.min(math.max(a, b), c))
+      if math.abs(m[i] - sp.y0) > 0.05 then off = true end
+    end
+    if not off then return nil end
+    return function(s)
+      if s <= ss[1] then return m[1] end
+      for i = 2, #ss do
+        if s <= ss[i] then local f = (s - ss[i - 1]) / math.max(1e-9, ss[i] - ss[i - 1]) return m[i - 1] + (m[i] - m[i - 1]) * f end
+      end
+      return m[#m]
+    end
+  end
+  do
+    local pr = PR.shared()
     for _, g in ipairs(organic_regions) do
       local pl = plans[g.name]
       if pl then
         for _, sp in ipairs(pl.spans) do
-          local L, H = dist(sp.a, sp.b), g.top - sp.y0
-          if L > 0.5 and H > 0.5 then
-            local size = math.max(1.8, math.min(4.2, H / 3.5))
-            local rowh = math.max(0.9, math.min(2.2, H / 6))
-            local band = math.min(H, math.min(2.4, math.max(0.9, 0.45 * H)) + rock_view)
-            local f1, f2 = math.max(0, math.min(8, H - band)), math.max(0, H - band - 8)
-            est_band = est_band + 7 * L / size * band / rowh
-            est_far = est_far + 7 * L / size * (f1 / (rowh * rock_far ^ 2) + f2 / (rowh * (1.5 * rock_far) ^ 2))
+          sp.floor = span_floor(pr, g, sp)
+          -- a ceiling that follows a ramp's floor: the skin's top follows it too
+          if g.ceil_at then
+            local function at(s) return { sp.a[1] + sp.u[1] * s, sp.a[2] + sp.u[2] * s } end
+            if math.abs(g.ceil_at(at(0)) - g.top) > 0.05 or math.abs(g.ceil_at(at(sp.L)) - g.top) > 0.05 then
+              sp.ceil = function(s) return g.ceil_at(at(math.max(0, math.min(sp.L, s)))) end
+            end
           end
         end
-        if pl.treat == "cave" and not g.sky then est_far = est_far + 2 * g.area / (4 * 0.62) ^ 2 end
       end
     end
-    band_scale, rock_scale = RK.budget_scales(est_band, est_far)
-    rec.rock_budget = { seen_estimate = math.floor(est_band / band_scale ^ 2 + est_far / rock_scale ^ 2 + 0.5), scale = rock_scale, band_scale = band_scale }
   end
-  local rock_lod = (type(kit.defaults.organic_budget) == "number" and kit.defaults.organic_budget > 0)
-    and { view = rock_view, far = rock_far * rock_scale, band = band_scale } or nil
+
+  -- The rock tools of one region: its doorways and the floor spots taken so far (pillars, mounds, boulders). A floor
+  -- spot is free: inside the outline, clear of its walls, doorways, routes, hosted ramps/stairs/decks and what was
+  -- already placed (taken: {x, z, r}).
+  local function region_tools(g)
+    local pl = plans[g.name]
+    local my_openings = pl and pl.openings or {}
+    if pl == nil then
+      for _, op in ipairs(openings) do if (op.a == g.name or op.b == g.name) and op.pos then my_openings[#my_openings + 1] = op end end
+    end
+    local T = { openings = my_openings, taken = {} }
+    function T.free(x, z, r, wall_gap)
+      local p = { x, z }
+      if not inside(g.poly, x, z) then return false end
+      if nearest_edge(g.poly, p) < r + wall_gap then return false end
+      for _, op in ipairs(my_openings) do
+        if dist(p, { op.pos[1], op.pos[3] }) < r + (op.width or 3) / 2 + 1.5 then return false end
+      end
+      if route_dist(p) < r + 1.75 then return false end
+      for _, h in ipairs(R) do
+        if h ~= g then
+          local hosted = false
+          for _, x in ipairs(h.hosts) do if x == g then hosted = true end end
+          if hosted and (inside(h.poly, x, z) or nearest_edge(h.poly, p) < r + 0.5) then return false end
+        end
+      end
+      for _, q in ipairs(T.taken) do if dist(p, q) < r + q[3] + 0.3 then return false end end
+      return true
+    end
+    return T
+  end
+  local function region_seed(g) return trace_seed * 7919 + g.index * 104729 + ((g.org and g.org.seed) or 0) * 31 end
+
+  -- One region's skin, vault and pillar hulls at the level of detail lod (nil: full facets), vault cells vspace
+  -- apart, drawn from the stream st (pillar spots go into T.taken).
+  local function rock_parts(g, st, lod, vspace, T)
+    local o, pl = g.org, plans[g.name]
+    local parts = { skin = {}, vault = {}, pillar = {}, foot = 0, pillars = 0 }
+    if pl then
+      local cave = pl.treat == "cave" or (pl.treat == "wall" and not g.sky)
+      local H = pl.H
+      for _, sp in ipairs(pl.spans) do
+        local h, foot = RK.wall_skin(sp.a, sp.b, sp.n, {
+          y0 = sp.y0, y1 = g.top, st = st,
+          base = { 0.05, 0.35 },
+          lean = pl.treat == "canyon" and -0.02 or 0,
+          overhang = o.overhang or (cave and math.min(1.2, 0.25 * H) or 0),
+          cap = cave,
+          setback = sp.setback,
+          band = pl.treat == "cave" and math.max(1.0, math.min(2.2, H / 3)) or nil,
+          lod = lod,
+          floor_at = sp.floor,
+          ceil_at = sp.ceil,
+        })
+        for _, x in ipairs(h) do parts.skin[#parts.skin + 1] = x end
+        parts.foot = math.max(parts.foot, foot)
+      end
+      -- the vault: chunks hanging from a cave's ceiling, over the head room
+      if pl.treat == "cave" and not g.sky then
+        for _, piece in ipairs(g.pieces) do
+          for _, x in ipairs(RK.ceiling_chunks(piece, g.top, st, function(cx, cz, bottom, rad)
+            local p = { cx, cz }
+            return inside(g.poly, cx, cz) and nearest_edge(g.poly, p) >= rad + 0.6 and bottom >= g.floor_at(p) + 2.6
+          end, vspace)) do parts.vault[#parts.vault + 1] = x end
+        end
+      end
+    end
+    -- pillars: rough columns floor to ceiling
+    if o.pillars and not g.sky then
+      local spots = {}
+      if o.pillars.at then
+        for _, p in ipairs(o.pillars.at) do spots[#spots + 1] = p end
+      else
+        local tries = 0
+        while #spots < (o.pillars.count or 0) and tries < 400 do
+          tries = tries + 1
+          local x, z = g.bx0 + (g.bx1 - g.bx0) * st.next(), g.bz0 + (g.bz1 - g.bz0) * st.next()
+          if T.free(x, z, 1.2, 2.5) then spots[#spots + 1] = { x, z } T.taken[#T.taken + 1] = { x, z, 3 } end
+        end
+      end
+      for _, p in ipairs(spots) do
+        local r0 = st.range(0.8, 1.3)
+        local circ = {}
+        for k = 0, 6 do local a = k * 2 * math.pi / 7 circ[#circ + 1] = { p[1] + math.cos(a) * r0, p[2] + math.sin(a) * r0 } end
+        local hs = RK.mass_hulls(circ, g.floor_at(p), g.top + 0.3, { st = st, band = 1.6, step = 0, rough = 0.25, top_vary = 0, convex_pieces = convex_pieces, lod = lod })
+        for _, x in ipairs(hs) do parts.pillar[#parts.pillar + 1] = x end
+      end
+      parts.pillars = #spots
+    end
+    return parts
+  end
+
+  -- The organic budget (kit_rock.lua): the skins keep full facets in the view band and coarser cells above it. When
+  -- the trace's rock would not fit its share of the level's budget (0.6 of what is left), it is fitted to that share:
+  -- generated, measured and coarsened by one factor (RK.fit; the view band's cells grow up to 2x, the far rock's and
+  -- the vault's further). A region with its own organic_budget is fitted to that alone (false: full facets).
+  local budget_on = type(kit.defaults.organic_budget) == "number" and kit.defaults.organic_budget > 0
+  local function lod_of(g, s)
+    local own = g.org.budget
+    if own == false or (not budget_on and own == nil) then return nil, 4 end
+    local b, f, ft = RK.budget_split(s)
+    return { view = rock_view, far = rock_far * f, band = b, foot = ft }, 4 * f
+  end
+  local function seen_of(list, s, cal)
+    local hulls = {}
+    for _, g in ipairs(list) do
+      local lod, vs = lod_of(g, s)
+      local parts = rock_parts(g, RK.stream(region_seed(g)), lod, vs, region_tools(g))
+      for _, key in ipairs({ "skin", "vault", "pillar" }) do for _, x in ipairs(parts[key]) do hulls[#hulls + 1] = x end end
+    end
+    return RK.seen(hulls, cal)
+  end
+  local region_scale = {}
+  local shared = {}
+  local own_seen = 0
+  local rb = { regions = {} }
+  for _, g in ipairs(organic_regions) do
+    local own = g.org.budget
+    if type(own) == "number" then
+      local cal = {}
+      local s, S, steps = RK.fit(function(x) return seen_of({ g }, x, cal) end, own, 6)
+      region_scale[g] = s
+      own_seen = own_seen + S
+      rb.regions[g.name] = { budget = own, scale = s, seen = math.floor(S + 0.5), steps = steps }
+      if S > own * 1.05 then
+        warnings[#warnings + 1] = "'" .. g.name .. "': its rock needs " .. math.floor(S + 0.5) .. " seen facets at its coarsest, over its organic_budget (" .. own .. ")."
+        log.warn(api .. ": " .. warnings[#warnings])
+      end
+    elseif own == nil and budget_on then
+      shared[#shared + 1] = g
+    end
+  end
+  if budget_on then
+    local allow = 0.6 * math.max(0, RK.budget_left() - own_seen)
+    local s, S, steps = 1, 0, {}
+    if #shared > 0 then local cal = {} s, S, steps = RK.fit(function(x) return seen_of(shared, x, cal) end, allow, 6) end
+    for _, g in ipairs(shared) do region_scale[g] = s end
+    local b, f = RK.budget_split(s)
+    if S > allow * 1.05 and #shared > 0 then
+      warnings[#warnings + 1] = "the organic rock needs " .. math.floor(S + 0.5) .. " seen facets at its coarsest, over its share of the organic budget (" ..
+        math.floor(allow + 0.5) .. "): raise kit.defaults.organic_budget, give the regions that matter most their own organic_budget, or trace less rock."
+      log.warn(api .. ": " .. warnings[#warnings])
+    end
+    rb.seen_estimate, rb.allowance, rb.fit, rb.scale, rb.band_scale = math.floor(S + own_seen + 0.5), math.floor(allow + 0.5), s, f, b
+    rb.steps = steps
+    rec.rock_budget = rb
+  elseif next(rb.regions) ~= nil then
+    rb.seen_estimate, rb.scale, rb.band_scale = math.floor(own_seen + 0.5), 1, 1
+    rec.rock_budget = rb
+  end
+
   for _, g in ipairs(organic_regions) do
     local o, pl, rr = g.org, plans[g.name], rec.regions[g.name]
     local zn = g.path or g.name
-    local st = pl and pl.st or RK.stream(trace_seed * 7919 + g.index * 104729 + (o.seed or 0) * 31)
+    local st = pl and pl.st or RK.stream(region_seed(g))
     -- the region's own textures when it is rock (its material, or textures it chose), else the kit's rock
     local rocky_mat = g.material == "rock" or g.material == "cave" or g.material == "mine"
     local rtex, rtexs
@@ -1562,85 +1778,18 @@ function kit.trace(t)
       end
       return bs
     end
-    local my_openings = pl and pl.openings or {}
-    if pl == nil then
-      for _, op in ipairs(openings) do if (op.a == g.name or op.b == g.name) and op.pos then my_openings[#my_openings + 1] = op end end
-    end
-    -- A floor spot is free: inside the outline, clear of its walls, doorways, routes, hosted ramps/stairs/decks and
-    -- what was already placed (taken: {x, z, r}).
-    local taken = {}
-    local function free(x, z, r, wall_gap)
-      local p = { x, z }
-      if not inside(g.poly, x, z) then return false end
-      if nearest_edge(g.poly, p) < r + wall_gap then return false end
-      for _, op in ipairs(my_openings) do
-        if dist(p, { op.pos[1], op.pos[3] }) < r + (op.width or 3) / 2 + 1.5 then return false end
-      end
-      if route_dist(p) < r + 1.75 then return false end
-      for _, h in ipairs(R) do
-        if h ~= g then
-          local hosted = false
-          for _, x in ipairs(h.hosts) do if x == g then hosted = true end end
-          if hosted and (inside(h.poly, x, z) or nearest_edge(h.poly, p) < r + 0.5) then return false end
-        end
-      end
-      for _, q in ipairs(taken) do if dist(p, q) < r + q[3] + 0.3 then return false end end
-      return true
-    end
+    local T = region_tools(g)
+    local free, taken = T.free, T.taken
+    local lod, vspace = lod_of(g, region_scale[g] or 1)
+    local parts = rock_parts(g, st, lod, vspace, T)
     if pl then
-      local cave = pl.treat == "cave" or (pl.treat == "wall" and not g.sky)
-      local H = pl.H
-      local hulls = {}
-      for _, sp in ipairs(pl.spans) do
-        local h, foot = RK.wall_skin(sp.a, sp.b, sp.n, {
-          y0 = sp.y0, y1 = g.top, st = st,
-          base = { 0.05, 0.35 },
-          lean = pl.treat == "canyon" and -0.02 or 0,
-          overhang = o.overhang or (cave and math.min(1.2, 0.25 * H) or 0),
-          cap = cave,
-          setback = sp.setback,
-          band = pl.treat == "cave" and math.max(1.0, math.min(2.2, H / 3)) or nil,
-          lod = rock_lod,
-        })
-        for _, x in ipairs(h) do hulls[#hulls + 1] = x end
-        info.foot = math.max(info.foot, foot)
-      end
-      info.skin = #emit(hulls, "skin", "theme_detail", "rock wall skin along a traced wall")
-      -- the vault: chunks hanging from a cave's ceiling, over the head room
-      if pl.treat == "cave" and not g.sky then
-        local vh = {}
-        for _, piece in ipairs(g.pieces) do
-          for _, x in ipairs(RK.ceiling_chunks(piece, g.top, st, function(cx, cz, bottom, rad)
-            local p = { cx, cz }
-            return inside(g.poly, cx, cz) and nearest_edge(g.poly, p) >= rad + 0.6 and bottom >= g.floor_at(p) + 2.6
-          end, 4 * rock_scale)) do vh[#vh + 1] = x end
-        end
-        info.vault = #emit(vh, "vault", "theme_detail", "cave vault")
-      end
+      info.foot = parts.foot
+      info.skin = #emit(parts.skin, "skin", "theme_detail", "rock wall skin along a traced wall")
+      if pl.treat == "cave" and not g.sky then info.vault = #emit(parts.vault, "vault", "theme_detail", "cave vault") end
     end
-    -- pillars: rough columns floor to ceiling
     if o.pillars and not g.sky then
-      local spots = {}
-      if o.pillars.at then
-        for _, p in ipairs(o.pillars.at) do spots[#spots + 1] = p end
-      else
-        local tries = 0
-        while #spots < (o.pillars.count or 0) and tries < 400 do
-          tries = tries + 1
-          local x, z = g.bx0 + (g.bx1 - g.bx0) * st.next(), g.bz0 + (g.bz1 - g.bz0) * st.next()
-          if free(x, z, 1.2, 2.5) then spots[#spots + 1] = { x, z } taken[#taken + 1] = { x, z, 3 } end
-        end
-      end
-      local ph = {}
-      for _, p in ipairs(spots) do
-        local r0 = st.range(0.8, 1.3)
-        local circ = {}
-        for k = 0, 6 do local a = k * 2 * math.pi / 7 circ[#circ + 1] = { p[1] + math.cos(a) * r0, p[2] + math.sin(a) * r0 } end
-        local hs = RK.mass_hulls(circ, g.floor_at(p), g.top + 0.3, { st = st, band = 1.6, step = 0, rough = 0.25, top_vary = 0, convex_pieces = convex_pieces, lod = rock_lod })
-        for _, x in ipairs(hs) do ph[#ph + 1] = x end
-      end
-      info.pillars = #spots
-      emit(ph, "pillar", "landmark", "cave pillar")
+      info.pillars = parts.pillars
+      emit(parts.pillar, "pillar", "landmark", "cave pillar")
     end
     -- organic ground: gentle mounds (detail), level at the walls' feet, doorways and routes
     if o.ground == "organic" and g.lo == g.hi then
@@ -1769,10 +1918,14 @@ function kit.trace(t)
     end
   end
   -- UVs: the kit's mapper-style alignment over the whole plan (as kit.build_layout does over a layout), so textures
-  -- run on across a region's convex pieces and into its neighbours; stair steps keep their own mapping.
+  -- run on across a region's convex pieces and into its neighbours; stair steps keep their own mapping, and so do
+  -- the dressing and room detail (library modules keep the mapping they were harvested with, trims their fitted
+  -- strips, props their own per-prop mapping), as kit.build_layout's own final pass leaves them.
   if kit.defaults.box_map and kit.defaults.uv_align and kit.defaults.ppm then
     level.brushes_tagged("kit.name", name):where(function(b)
-      return not (b:tags()["kit.part"] or ""):find(".step", 1, true)
+      local tg = b:tags()
+      if TRACE_UV_KEEP[tg.kit] or tg["kit.module"] ~= nil or tg["kit.role"] == "theme_detail" or tg["kit.role"] == "cover" then return false end
+      return not (tg["kit.part"] or ""):find(".step", 1, true)
     end):uv_align{ ppm = kit.defaults.ppm }
   end
 

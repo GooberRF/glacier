@@ -98,6 +98,18 @@ public sealed partial class ScriptRef
             throw new ScriptApiException($"{Api}: min_area must be 0.25 to 1000 m².");
         }
 
+        double simplify = args.Number(Api, "simplify", 0.3);
+        if (simplify is < 0 or > 5)
+        {
+            throw new ScriptApiException($"{Api}: simplify must be 0 to 5 m.");
+        }
+
+        double islands = args.Number(Api, "islands", 6);
+        if (islands is < 0 or > 1000)
+        {
+            throw new ScriptApiException($"{Api}: islands must be 0 to 1000 m² (0 keeps every island).");
+        }
+
         int[]? crop = Rect(Api, args, "crop", img);
         var options = new HeightsDecoderOptions
         {
@@ -108,7 +120,9 @@ public sealed partial class ScriptRef
             Ignore = ignore,
             Cell = cell,
             MinArea = minArea,
-            SimplifyPx = Math.Max(1, args.Number(Api, "simplify", 0.1) * ppm),
+            SimplifyPx = Math.Max(1, simplify * ppm),
+            Merge = args.Bool(Api, "merge", true),
+            IslandArea = islands,
         };
 
         HeightsDecoded d;
@@ -236,7 +250,9 @@ public static partial class ScriptOptionSets
         new("ignore", "{{x, y, w, h}, ...}", "none", "Rectangles to leave out (a legend panel, a caption); the legend's striped colour bar is skipped on its own."),
         new("cell", "number", "about 0.25 m", "The height grid's cell in pixels."),
         new("min_area", "number", "2", "The smallest flat region, ramp or flight of stairs reported (m²)."),
-        new("simplify", "number", "0.1", "Outline tolerance in metres (neighbouring regions keep their shared seams within it)."),
+        new("simplify", "number", "0.3", "Outline tolerance in metres: pixel stairs straightened (neighbouring regions keep their shared seams within it)."),
+        new("merge", "boolean", "true", "Merge neighbouring flats at one height and ramps or flights on one plane (no drop line between)."),
+        new("islands", "number", "6", "Regions under this many m² mostly enclosed by one neighbour join it (crate tops, props); 0 keeps them."),
         new("out", "string", "none", "Write a check overlay .png: the picture with every region outlined and named with its height (flat +y, ramp / stairs low→high) and the drop edges."),
         new("path", "string", "current", "Same as image."));
 }

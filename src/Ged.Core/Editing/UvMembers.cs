@@ -41,6 +41,33 @@ public static class TextureGrains
     /// <summary>Largest side (px) of a square-ish texture whose pixels may give it a grain.</summary>
     public const int MaxMeasuredSize = 128;
 
+    /// <summary>
+    /// On a thin member, any texture whose pixels change at least this many times more across one image axis than
+    /// along it has bands running along that axis (<see cref="Pattern"/>): a 256 px wall panel with horizontal seams
+    /// stood upright on a pilaster stacks into stripes across it, so on members its bands are laid along like a grain.
+    /// </summary>
+    public const double MemberRatio = 1.25;
+
+    /// <summary>The direction an image's bands run (<see cref="MemberRatio"/>, any size), or none.</summary>
+    public static TextureGrain Pattern(TextureImage image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        (double ex, double ey) = Energies(image);
+        if (ex + ey < 1e-6)
+        {
+            return TextureGrain.None;
+        }
+
+        return ey >= MemberRatio * ex ? TextureGrain.U : ex >= MemberRatio * ey ? TextureGrain.V : TextureGrain.None;
+    }
+
+    /// <summary>How a texture is laid on a member: its grain (<see cref="Of"/>), else the direction of its bands (<paramref name="pattern"/>).</summary>
+    public static TextureGrain ForMember(int width, int height, TextureGrain measured, TextureGrain pattern)
+    {
+        TextureGrain g = Of(width, height, measured);
+        return g != TextureGrain.None ? g : pattern;
+    }
+
     /// <summary>The grain of a <paramref name="width"/> × <paramref name="height"/> texture whose pixels measured <paramref name="measured"/>.</summary>
     public static TextureGrain Of(int width, int height, TextureGrain measured)
     {
@@ -289,6 +316,27 @@ public static class UvMembers
         return (grainAlong, repeats, along, readable);
     }
 
+    /// <summary>
+    /// Bands across a member read as stripes when the texture repeats along it at least this often (metres per repeat):
+    /// a 64 px girder strip stacked up a post at 64 px/m bands every metre; a 256 px panel left upright repeats every
+    /// 4 m, as stock posts often show.
+    /// </summary>
+    public const double StripePeriod = 2.0;
+
+    /// <summary>Metres per texture repeat along the member's axis on a face (null when the face has no usable mapping).</summary>
+    public static double? AlongPeriod(Vec3d[] poly, Vec3d normal, Uv[] uvs, Vec3d axis)
+    {
+        if (poly.Length != uvs.Length || Analysis.UvQuality.Gradients(poly, uvs, normal) is not { } gr)
+        {
+            return null;
+        }
+
+        // Tiles per metre along the axis in U and V; the texture repeats along the axis every 1 / the larger of them.
+        double tu = Math.Abs(gr.Gu.Dot(axis)), tv = Math.Abs(gr.Gv.Dot(axis));
+        double t = Math.Max(tu, tv);
+        return t > 1e-9 ? 1 / t : null;
+    }
+
     /// <summary>True when the face already reads as a mapper lays a member: grain along, no repeats across, not smeared, the right way round.</summary>
     public static bool IsGood(Vec3d[] poly, Vec3d normal, Uv[] uvs, Vec3d axis, double faceWidth, TextureGrain grain, int texW, int texH) =>
         Read(poly, normal, uvs, axis, faceWidth, grain, texW, texH) is { } r
@@ -379,12 +427,23 @@ public static class UvMembers
     /// to <paramref name="issues"/> (kind member_grain or member_repeats). Null when no member uses a grained texture.
     /// </summary>
     public static System.Text.Json.Nodes.JsonObject? Measure(IEnumerable<Brush> brushes, Func<string, (int W, int H)?> textureSize,
-        Func<string, TextureGrain>? measuredGrain, List<Analysis.UvQualityIssue>? issues)
+        Func<string, TextureGrain>? measuredGrain, List<Analysis.UvQualityIssue>? issues) =>
+        Measure(brushes, textureSize, measuredGrain, null, issues);
+
+    /// <summary>
+    /// As <see cref="Measure(IEnumerable{Brush}, Func{string, ValueTuple{int, int}?}, Func{string, TextureGrain}?, List{Analysis.UvQualityIssue}?)"/>,
+    /// also reading stripes: over the side faces of every member in any texture, the area share whose texture's bands
+    /// (its grain, else <paramref name="pattern"/>: the bands its pixels show, <see cref="TextureGrains.Pattern"/>) run
+    /// across the member instead of along it and repeat along it at least every <see cref="StripePeriod"/> metres: a girder
+    /// stacked up a post, a trim strip upright on a pilaster (<c>stripes_across</c>; issue kind member_stripes).
+    /// </summary>
+    public static System.Text.Json.Nodes.JsonObject? Measure(IEnumerable<Brush> brushes, Func<string, (int W, int H)?> textureSize,
+        Func<string, TextureGrain>? measuredGrain, Func<string, TextureGrain>? pattern, List<Analysis.UvQualityIssue>? issues)
     {
         ArgumentNullException.ThrowIfNull(brushes);
         ArgumentNullException.ThrowIfNull(textureSize);
         int members = 0, faces = 0;
-        double area = 0, along = 0, narrow = 0, good = 0, vArea = 0, vAlong = 0;
+        double area = 0, along = 0, narrow = 0, good = 0, vArea = 0, vAlong = 0, sideArea = 0, stripes = 0;
         foreach (Brush b in brushes)
         {
             if (Detect(b) is not { } m)
@@ -409,13 +468,25 @@ public static class UvMembers
 
                 TextureGrain grain = TextureGrains.Of(size.W, size.H, measuredGrain?.Invoke(tex) ?? TextureGrain.None);
                 Uv[] uvs = f.Vertices.Select(v => v.TextureCoords).ToArray();
+                double a = Analysis.UvQuality.Newell(s.Poly).Length / 2;
+                Vec3d c = Centroid(s.Poly);
+                if (pattern is not null)
+                {
+                    sideArea += a;
+                    TextureGrain bands = TextureGrains.ForMember(size.W, size.H, measuredGrain?.Invoke(tex) ?? TextureGrain.None, pattern(tex));
+                    if (bands != TextureGrain.None && Read(s.Poly, s.Normal, uvs, m.Axis, s.Width, bands, size.W, size.H) is { GrainAlong: false }
+                        && AlongPeriod(s.Poly, s.Normal, uvs, m.Axis) is double period && period <= StripePeriod)
+                    {
+                        stripes += a;
+                        issues?.Add(new Analysis.UvQualityIssue("member_stripes", c, 2, a, tex, b.Uid));
+                    }
+                }
+
                 if (Read(s.Poly, s.Normal, uvs, m.Axis, s.Width, grain, size.W, size.H) is not { } r)
                 {
                     continue;
                 }
 
-                double a = Analysis.UvQuality.Newell(s.Poly).Length / 2;
-                Vec3d c = Centroid(s.Poly);
                 faces++;
                 area += a;
                 if (!counted)
@@ -459,23 +530,31 @@ public static class UvMembers
             }
         }
 
-        if (area <= 1e-9)
+        if (area <= 1e-9 && sideArea <= 1e-9)
         {
             return null;
         }
 
         static double R(double v) => Math.Round(v, 3, MidpointRounding.AwayFromZero);
-        return new System.Text.Json.Nodes.JsonObject
+        double? Share(double x) => area > 1e-9 ? R(x / area) : null;
+        var o = new System.Text.Json.Nodes.JsonObject
         {
             ["members"] = members,
             ["faces"] = faces,
             ["area"] = R(area),
-            ["grain_along"] = R(along / area),
-            ["no_repeats_across"] = R(narrow / area),
-            ["mapped"] = R(good / area),
+            ["grain_along"] = Share(along),
+            ["no_repeats_across"] = Share(narrow),
+            ["mapped"] = Share(good),
             ["vertical_area"] = R(vArea),
             ["vertical_grain_along"] = vArea > 1e-9 ? R(vAlong / vArea) : null,
         };
+        if (pattern is not null)
+        {
+            o["side_area"] = R(sideArea);
+            o["stripes_across"] = sideArea > 1e-9 ? R(stripes / sideArea) : null;
+        }
+
+        return o;
     }
 
     private static Vec3d Centroid(Vec3d[] poly)

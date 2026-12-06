@@ -54,8 +54,11 @@ internal sealed class HeightsLayer
 
     public int H { get; }
 
-    /// <summary>The colour map's range (m): the walkable floor's range, widened to whole half metres.</summary>
+    /// <summary>The colour map's range (m): the reachable floor's range widened to whole half metres, or the request's fixed range.</summary>
     public double Min { get; }
+
+    /// <summary>True when the request fixed the range (<see cref="RenderSpec.HeightsRange"/>).</summary>
+    public bool RangeFixed { get; init; }
 
     public double Max { get; }
 
@@ -103,12 +106,13 @@ internal sealed class HeightsLayer
     /// starts at (the plan's cut, else above the level); <paramref name="solid"/> marks a plan's solid pixels (left
     /// alone) and <paramref name="openBelow"/> its floors seen through an opening (drawn darker).
     /// </summary>
-    public static HeightsLayer Paint(RgbaCanvas canvas, Camera cam, HeightsReading reading, double top, bool[]? solid, bool[]? openBelow, bool pure)
+    public static HeightsLayer Paint(RgbaCanvas canvas, Camera cam, HeightsReading reading, double top, bool[]? solid, bool[]? openBelow, bool pure,
+        (float Min, float Max)? range = null)
     {
         int w = canvas.Width, h = canvas.Height;
-        (double min, double max) = RangeOf(reading);
+        (double min, double max) = range is (float rmin, float rmax) ? (rmin, rmax) : RangeOf(reading);
         double step = max - min > 24 ? 1.0 : 0.5;
-        var layer = new HeightsLayer(reading, w, h, min, max, step, pure);
+        var layer = new HeightsLayer(reading, w, h, min, max, step, pure) { RangeFixed = range is not null };
         float wpp = cam.WorldPerPixel(Vector3.Zero, h);
         Vector3 right = cam.Right * wpp, down = -cam.Up * wpp;
         float halfH = cam.OrthoZoom, halfW = halfH * cam.AspectRatio;

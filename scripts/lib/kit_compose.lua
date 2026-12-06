@@ -52,6 +52,12 @@ local _ = kit
 local WING_ANGLES = { 30, 45, 60, -30, -45, -60, 30, -30, 45, -45, 15, -15, 22.5, -22.5 }
 
 local function snapv(v, k) return math.floor(v * k + 0.5) / k end
+-- A zone's floor offset from its storey: none. A zone half a metre up would meet its neighbours through doorways with a
+-- 0.5 m step on a path that should be flat (a route ledge the audit and the grader flag), and a whole metre up its joins
+-- grow openings into walls and props off their floors; height changes come from storeys, galleries, stairs and ramps.
+local SILL = 0
+-- The largest floor difference a generated doorway or corridor spans (a level threshold, not a step).
+local GEN_STEP = 0.25
 local function same_frame(a, b) return a ~= nil and b ~= nil and L.same_rot(norm_rot(a), norm_rot(b)) end
 local function contains(list, v) for _, x in ipairs(list) do if x == v then return true end end return false end
 
@@ -358,7 +364,7 @@ end
 -- their shared boundary), or nil. The composer only joins walls with no other port near the shared boundary.
 function Comp:join_span(za, zb)
   if not same_frame(za.rot or 0, zb.rot or 0) then return nil end
-  if math.abs(za.pos[2] - zb.pos[2]) > DATA.max_step + EPS then return nil end
+  if math.abs(za.pos[2] - zb.pos[2]) > GEN_STEP + EPS then return nil end
   local ax0, az0, ax1, az1 = L.rect_of(za)
   local bx0, bz0, bx1, bz1 = L.rect_of(zb)
   local gx, gz = math.max(bx0 - ax1, ax0 - bx1), math.max(bz0 - az1, az0 - bz1)
@@ -470,7 +476,7 @@ function Comp:options(N, z, o)
       local d = yb - ya
       if (only and math.abs(oa - only) > EPS) or (o.only_zlevel and math.abs(ob - o.only_zlevel) > EPS) then
         -- (another level than the one asked for)
-      elseif math.abs(d) <= DATA.max_step + EPS then
+      elseif math.abs(d) <= GEN_STEP + EPS then
         local ha, hb = N.pos[2] + N.height - ya, z.pos[2] + z.height - yb
         if allow.wide and math.min(ha, hb) >= 6 and (not allow.abut or rng.chance(0.35)) then
           local w = rng.pick({ 5, 6, 6, 7, 8 })
@@ -646,7 +652,7 @@ end
 function Comp:contact_value(z, zs, p, ps)
   for _, oa in ipairs(z.levels) do
     for _, ob in ipairs(p.levels) do
-      if math.abs((z.pos[2] + oa) - (p.pos[2] + ob)) <= DATA.max_step + EPS and
+      if math.abs((z.pos[2] + oa) - (p.pos[2] + ob)) <= GEN_STEP + EPS and
         L.widest(L.ranges_of(z, zs, oa)) >= 3 and L.widest(L.ranges_of(p, ps, ob)) >= 3 then return 2.0 end
     end
   end
@@ -972,7 +978,7 @@ function Comp:extra_candidates(o)
           local d = sep(ia, ib, o.free_max or 18)
           if d >= 6 and d <= (o.free_max or 18) and self:clear_line(za, zb, 3) then
             local dy = math.abs(za.pos[2] - zb.pos[2])
-            local t = (dy <= DATA.max_step + EPS) and "corridor" or ((dy <= self.step + 1) and self.rng.pick({ "stair", "ramp" }) or nil)
+            local t = (dy <= GEN_STEP + EPS) and "corridor" or ((dy <= self.step + 1) and self.rng.pick({ "stair", "ramp" }) or nil)
             if t == "corridor" and o.corridors == false then t = nil end
             if t and LA[za.archetype].class ~= "open_air" then
               local l = { type = t, a_y = za.pos[2], b_y = zb.pos[2], width = (t == "corridor") and self.rng.pick({ 4, 4.5 }) or 4, est_len = d + 3 }
@@ -1106,7 +1112,7 @@ function Comp:link_out(z, pool, o)
         for _, ob in ipairs(e.p.levels) do
           local ya, yb = z.pos[2] + oa, e.p.pos[2] + ob
           local dy = math.abs(ya - yb)
-          local t = (dy <= DATA.max_step + EPS) and "corridor" or ((dy >= 1 and dy <= self.step + 1) and self.rng.pick({ "stair", "ramp" }) or nil)
+          local t = (dy <= GEN_STEP + EPS) and "corridor" or ((dy >= 1 and dy <= self.step + 1) and self.rng.pick({ "stair", "ramp" }) or nil)
           if t and tries < (o.free_tries or 4) then
             tries = tries + 1
             local l = { type = t, a_y = ya, b_y = yb, width = 4, keep = true }
@@ -1568,7 +1574,7 @@ end
 function Comp:bridge_poly(A, sa, Bz, sb, o)
   o = o or {}
   local rng = self.rng
-  if math.abs(A.pos[2] - Bz.pos[2]) > DATA.max_step + EPS then return nil end
+  if math.abs(A.pos[2] - Bz.pos[2]) > GEN_STEP + EPS then return nil end
   local na, a0, a1 = side_geo(A, sa)
   local nb, b0, b1 = side_geo(Bz, sb)
   if na[1] * nb[1] + na[2] * nb[2] > -0.3 then return nil end
@@ -1694,7 +1700,7 @@ function Comp:grow_wing(members, body, o)
         -- how well the wing can be tied back: body zones on its floor a short way off (not the host)
         local near = 0
         for _, bz in ipairs(body) do
-          if bz ~= h.z and self.info[bz] and math.abs(bz.pos[2] - anchor.pos[2]) <= DATA.max_step + EPS then
+          if bz ~= h.z and self.info[bz] and math.abs(bz.pos[2] - anchor.pos[2]) <= GEN_STEP + EPS then
             local d = sep(plan.infoW, self.info[bz], 16)
             if d >= 3 and d <= 16 then near = near + 1 end
           end
@@ -1717,7 +1723,7 @@ function Comp:grow_wing(members, body, o)
       local wplaced = { anchor }
       for k2 = 2, #members do
         local z = members[k2]
-        z.pos[2] = anchor.pos[2] + ((rng.chance(0.3)) and 0.5 or 0)
+        z.pos[2] = anchor.pos[2] + ((rng.chance(0.3)) and SILL or 0)
         finish(z, self.step)
         -- beside the anchor, near the body (so the wing can close back onto it)
         if self:attach(z, th, wplaced, { lifts = o.lifts, compact_w = 2.4, region = o.region, styles = { abut = true, wide = true, join = rng.chance(0.3) } }) then
@@ -1731,7 +1737,7 @@ function Comp:grow_wing(members, body, o)
           if self.info[bz] and self.info[bz].r and bz.archetype ~= "nook" then
             local d = sep(self.info[wz], self.info[bz], 22) + ((bz == host) and 8 or 0) - ((bz == o.prefer) and 4 or 0)
             -- (only walls on one floor that face each other: what a vestibule can join)
-            if d >= 2.5 and d <= 22 and math.abs(wz.pos[2] - bz.pos[2]) <= DATA.max_step + EPS then
+            if d >= 2.5 and d <= 22 and math.abs(wz.pos[2] - bz.pos[2]) <= GEN_STEP + EPS then
               for _, sw in ipairs(SIDES) do
                 local nw = side_geo(wz, sw)
                 for _, sb in ipairs(SIDES) do
@@ -1947,7 +1953,7 @@ end
 function Comp:corner_room(A, sa, oa, B, sb, ob, v, o)
   o = o or {}
   local ya, yb = A.pos[2] + oa, B.pos[2] + ob
-  if math.abs(ya - yb) > DATA.max_step + EPS then return nil end
+  if math.abs(ya - yb) > GEN_STEP + EPS then return nil end
   local pts, ea, eb, sa_, sb_, g = self:corner_outline(A, sa, B, sb, v)
   if not pts then return nil end
   local area = math.abs(L.area2(pts))
@@ -2025,7 +2031,7 @@ function Comp:corner_candidates(o)
               for _, oa in ipairs(A.levels) do
                 for _, ob in ipairs(B.levels) do
                   local ya, yb = A.pos[2] + oa, B.pos[2] + ob
-                  if math.abs(ya - yb) <= DATA.max_step + EPS and (not o.level or math.abs(math.min(ya, yb) - o.level) < 1.01) then
+                  if math.abs(ya - yb) <= GEN_STEP + EPS and (not o.level or math.abs(math.min(ya, yb) - o.level) < 1.01) then
                     combos[#combos + 1] = { A = A, sa = sa, oa = oa, B = B, sb = sb, ob = ob }
                   end
                 end
@@ -2119,7 +2125,7 @@ function Comp:poly_contacts(P)
               local lo, hi = math.min(ca, cb), math.max(ca, cb)
               for _, off in ipairs(R.levels) do
                 local yr = R.pos[2] + off
-                if math.abs(yr - P.pos[2]) <= DATA.max_step + EPS then
+                if math.abs(yr - P.pos[2]) <= GEN_STEP + EPS then
                   local w = 3
                   local c = door_in(self:free_spans(R, side, off), lo, hi, w)
                   if c then
@@ -2557,7 +2563,7 @@ function Comp:connect(S1, S2, o)
         for _, ob in ipairs(e.b.levels) do
           local ya, yb = e.a.pos[2] + oa, e.b.pos[2] + ob
           local dy = math.abs(ya - yb)
-          local t = (dy <= DATA.max_step + EPS) and "corridor" or ((dy >= 1 and dy <= self.step + 1) and self.rng.pick({ "stair", "ramp" }) or nil)
+          local t = (dy <= GEN_STEP + EPS) and "corridor" or ((dy >= 1 and dy <= self.step + 1) and self.rng.pick({ "stair", "ramp" }) or nil)
           if t and tries < (o.free_tries or 4) then
             tries = tries + 1
             if self:test_free({ type = t, a_y = ya, b_y = yb, width = 4, keep = true }, e.a, e.b) then return true end
@@ -2726,7 +2732,7 @@ local function compose_dm(G, rng, t, kp)
     local arch = pick_arch(rng, pool, used)
     local storey = (i <= nup and arch ~= "gallery") and 1 or 0
     local aspect = rng.chance(0.5) and rng.range(1.2, 1.9) or rng.range(0.55, 0.85)
-    room(arch, "medium", mean * weights[i], aspect, storey, { off = (rng.chance(0.35)) and 0.5 or 0 })
+    room(arch, "medium", mean * weights[i], aspect, storey, { off = (rng.chance(0.35)) and SILL or 0 })
   end
   -- (KOTH: the programme sized from the area budget up front: the ring rooms grow, as far as their archetypes allow,
   -- until the plan's sum (traced corner rooms and hinge rooms at their target sizes) reaches the target area)
@@ -2770,8 +2776,8 @@ local function compose_dm(G, rng, t, kp)
     if #hosts > 0 then
       local h = rng.pick(hosts)
       local arch = pick_arch(rng, { "nook", "storage" }, used)
-      local a = room(arch, "annex", (arch == "nook") and rng.range(80, 140) or rng.range(170, 260), rng.range(0.6, 1.6), h.storey, { off = h.pos[2] - h.storey * step + (rng.chance(0.4) and 0.5 or 0) })
-      if a.pos[2] - h.pos[2] > DATA.max_step then a.pos[2] = h.pos[2] finish(a, step) end
+      local a = room(arch, "annex", (arch == "nook") and rng.range(80, 140) or rng.range(170, 260), rng.range(0.6, 1.6), h.storey, { off = h.pos[2] - h.storey * step + (rng.chance(0.4) and SILL or 0) })
+      if a.pos[2] - h.pos[2] > GEN_STEP then a.pos[2] = h.pos[2] finish(a, step) end
       annex_of[h] = a
       a.parent = h
     end
@@ -2852,7 +2858,7 @@ local function compose_dm(G, rng, t, kp)
       local s0 = z.storey or 0
       if s0 > 0 then
         z.storey = s0 - 1
-        z.pos[2] = z.storey * step + ((z.pos[2] % 1 > 0.25) and 0.5 or 0)
+        z.pos[2] = z.storey * step + ((z.pos[2] % 1 > 0.25) and SILL or 0)
       else
         local A = LA[z.archetype]
         z.size = { clamp(even(z.size[1] * 0.8), A.min[1], A.max[1]), clamp(even(z.size[2] * 0.8), A.min[2], A.max[2]) }
@@ -2877,7 +2883,7 @@ local function compose_dm(G, rng, t, kp)
       end
       local a = annex_of[z]
       if a then
-        a.pos[2] = z.pos[2] + ((a.pos[2] > z.pos[2]) and 0.5 or 0)
+        a.pos[2] = z.pos[2] + ((a.pos[2] > z.pos[2]) and SILL or 0)
         finish(a, step)
         if C:attach(a, 0, { z }, { styles = { join = true }, budget = 300, ear = true }) then placed[#placed + 1] = a end
       end
@@ -3299,7 +3305,7 @@ local function compose_ctf(G, rng, t)
       w = clamp(even(hw * rng.range(0.92, 1.06)), A.min[1], A.max[1])
       d = clamp(even(rng.range(12, 15)), A.min[2], A.max[2])
     end
-    local z = C:zone(arch, { role = role, size = { w, d }, y = storey * step + ((rng.chance(0.3)) and 0.5 or 0),
+    local z = C:zone(arch, { role = role, size = { w, d }, y = storey * step + ((rng.chance(0.3)) and SILL or 0),
       params = { split = rng.pick({ "+z", "-z" }) }, palette = { theme = neutral, variant = (lane == 0) and 1 or 3 } })
     taken[math.min(w, d) .. "x" .. math.max(w, d)] = true
     z.centre, z.lane = true, lane
@@ -3349,7 +3355,7 @@ local function compose_ctf(G, rng, t)
   local function red(arch_pool, storey, lane, role, area, aspect, variant, avoid)
     local arch = pick_arch(rng, arch_pool, used, avoid)
     local A = LA[arch]
-    local z = C:zone(arch, { role = role, team = "red", size = size_for(A, area, aspect or rng.range(0.7, 1.4), taken), y = storey * step + ((rng.chance(0.3)) and 0.5 or 0),
+    local z = C:zone(arch, { role = role, team = "red", size = size_for(A, area, aspect or rng.range(0.7, 1.4), taken), y = storey * step + ((rng.chance(0.3)) and SILL or 0),
       params = { split = rng.pick(SIDES) }, palette = { theme = themes[(math.abs(storey) % #themes) + 1], variant = variant or (1 + lane), team = "red" } })
     z.lane = lane
     z.storey = storey

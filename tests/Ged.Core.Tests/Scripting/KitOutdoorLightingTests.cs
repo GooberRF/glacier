@@ -118,19 +118,25 @@ public sealed class KitOutdoorLightingTests
         (List<Lamp> lights, List<Fixture> fixtures) = Parse(run.Result.ReturnValue!);
         _out.WriteLine(string.Join("\n", lights) + "\n" + string.Join("\n", fixtures));
 
-        // About 0.5 per 100 m² (the stock maps' outdoor lights that carry the floor: 0.32-1.07), not the indoor 2.
-        Assert.InRange(lights.Count, 3, 6);
+        // About 0.5 per 100 m² on the edges (the stock maps' outdoor lights that carry the floor: 0.32-1.07), not the
+        // indoor 2, plus an inner post where floor would be more than 11 m from every light (no 24 m stretch unlit).
+        Assert.InRange(lights.Count, 3, 8);
+        List<Fixture> posts = fixtures.Where(f => f.Part == "post").ToList();
+        List<Fixture> doorPosts = posts.Where(p => 15 - Math.Abs(p.X) < 1.2 && Math.Abs(p.Z) < 6).ToList();
+        List<Fixture> innerPosts = posts.Except(doorPosts).ToList();
         // On the edges: every light within 1.6 m of a wall (a wall lamp 0.42 m off it, a post's head 3.1 m off it at
-        // most: posts stand 1 m off the wall), every post beside a doorway, none on the way between the doorways.
+        // most: posts stand 1 m off the wall) or at an inner post, every edge post beside a doorway, none on the way
+        // between the doorways.
         foreach (Lamp l in lights)
         {
             double edge = Math.Min(Math.Min(l.X + 15, 15 - l.X), Math.Min(l.Z + 13, 13 - l.Z));
-            Assert.True(edge <= 3.2, $"light at ({l.X:0.0}, {l.Z:0.0}) stands {edge:0.0} m from the yard's edge");
+            bool inner = innerPosts.Any(p => Math.Abs(p.X - l.X) < 2.5 && Math.Abs(p.Z - l.Z) < 2.5);
+            Assert.True(edge <= 3.2 || inner, $"light at ({l.X:0.0}, {l.Z:0.0}) stands {edge:0.0} m from the yard's edge");
         }
 
-        List<Fixture> posts = fixtures.Where(f => f.Part == "post").ToList();
-        Assert.Equal(2, posts.Count);                                     // one beside each doorway
-        foreach (Fixture p in posts)
+        Assert.All(innerPosts, p => Assert.True(SegmentDistance(p.X, p.Z, -15, 0, 15, 0) >= 2.9, $"inner post at ({p.X:0.0}, {p.Z:0.0}) is on the way between the doorways"));
+        Assert.Equal(2, doorPosts.Count);                                 // one beside each doorway
+        foreach (Fixture p in doorPosts)
         {
             Assert.InRange(Math.Min(15 - Math.Abs(p.X), 15), 0.9, 1.1);   // 1 m off the doorway's wall
             Assert.InRange(Math.Abs(p.Z), 4.0, 5.6);                       // 2-3.5 m along it from the opening (z -2..2)
@@ -179,7 +185,7 @@ public sealed class KitOutdoorLightingTests
         (List<Lamp> lights, _) = Parse(parts[1]);
         _out.WriteLine(string.Join("\n", lights));
         Assert.Equal("1", parts[0]);
-        Assert.InRange(lights.Count, 4, 14);
+        Assert.InRange(lights.Count, 4, 30);  // edge lamps plus inner posts so no floor is over 11 m from a light
 
         // Inside the L only, and its floor lit without piling dozens of lights onto every spot.
         Assert.All(lights, l => Assert.True(l.X > -1 && l.X < 61 && l.Z > -1 && l.Z < 51 && (l.X < 21 || l.Z < 21), $"light at ({l.X:0.0}, {l.Z:0.0}) is outside the region"));
@@ -189,6 +195,47 @@ public sealed class KitOutdoorLightingTests
         Assert.True(unlitSouth < 0.05 && unlitNorth < 0.05, "the floor is lit");
         Assert.InRange(south, 0.3, 2.0);
         Assert.InRange(north, 0.3, 2.0);
+    }
+
+    // The L-shaped traced canyon of the test above, dressed with the given yard light spec; returns every light in the
+    // level as "name intensity range" (the dresser's key lights and the glow lights at their fixtures).
+    private static List<(string Name, double Intensity, double Range)> DressedYard(string light)
+    {
+        KitRun run = Run("""
+            local tr = kit.trace{ name = "t", seed = 3, lights = false, regions = {
+              { name = "yard", kind = "canyon", floor = 0, height = 12, poly = {{0, 0}, {60, 0}, {60, 20}, {20, 20}, {20, 50}, {0, 50}} },
+            } }
+            level.player_start{ pos = {10, 1, 10}, yaw = 0 }
+            kit.dress_trace{ trace = tr, regions = { yard = { light = LIGHT } } }
+            local out = {}
+            for _, l in ipairs(level.objects_of("Light")) do
+              out[#out + 1] = string.format("%s %.3f %.3f", l.name, l:get("on_intensity"), l:get("size_range"))
+            end
+            return table.concat(out, ";")
+            """.Replace("LIGHT", light, StringComparison.Ordinal));
+        return run.Result.ReturnValue!.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(e => e.Split(' ')).Select(p => (p[0], Num(p[1]), Num(p[2]))).ToList();
+    }
+
+    [Fact]
+    public void Dress_Trace_Intensity_Sets_Every_Outdoor_Light_And_The_Default_Is_Unchanged()
+    {
+        // No intensity: the outdoor plan's own key lights (1-2, sized to the floor) and full-intensity glows, as before.
+        List<(string Name, double Intensity, double Range)> plain = DressedYard("{ color = {255, 168, 96}, fixture = false }");
+        _out.WriteLine(string.Join("\n", plain));
+        List<(string Name, double Intensity, double Range)> keys = plain.Where(l => l.Name.Contains("_light", StringComparison.Ordinal)).ToList();
+        List<(string Name, double Intensity, double Range)> glows = plain.Where(l => l.Name.Contains("_glow", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(keys);
+        Assert.NotEmpty(glows);
+        Assert.All(keys, l => Assert.InRange(l.Intensity, 1.0, 2.0));
+        Assert.All(glows, l => Assert.Equal(1.0, l.Intensity, 3));
+
+        // A low intensity reaches every light the dresser places there, glows included, so the region really is dim
+        // (the glows used to stay at 1.0, which kept a dimmed region's average near 0.5 + intensity / 2).
+        List<(string Name, double Intensity, double Range)> dim = DressedYard("{ color = {255, 168, 96}, fixture = false, intensity = 0.2 }");
+        Assert.Equal(plain.Count, dim.Count);
+        Assert.All(dim, l => Assert.Equal(0.2, l.Intensity, 3));
+        Assert.Equal(plain.Select(l => l.Range), dim.Select(l => l.Range));
     }
 
     [Fact]
@@ -206,9 +253,9 @@ public sealed class KitOutdoorLightingTests
         (List<Lamp> lights, List<Fixture> fixtures) = Parse(run.Result.ReturnValue!);
         List<Fixture> inner = fixtures.Where(f => f.Part == "post" && Math.Min(32 - Math.Abs(f.X), 26 - Math.Abs(f.Z)) > 2).ToList();
         _out.WriteLine($"{lights.Count} lights, inner posts at {string.Join(", ", inner.Select(f => $"({f.X:0.0}, {f.Z:0.0})"))}");
-        Assert.NotEmpty(inner);                                            // the middle is more than 18 m from the edges
+        Assert.NotEmpty(inner);                                            // the middle is more than 11 m from the edges
         Assert.All(inner, f => Assert.True(SegmentDistance(f.X, f.Z, -32, 0, 32, 0) >= 2.9, $"inner post at ({f.X:0.0}, {f.Z:0.0}) stands on the way between the doorways"));
-        Assert.InRange(lights.Count * 100.0 / (64 * 52), 0.4, 0.9);
+        Assert.InRange(lights.Count * 100.0 / (64 * 52), 0.4, 1.3);
         (double _, double unlit) = FloorLight(lights, -32, -26, 32, 26);
         Assert.Equal(0, unlit);
     }

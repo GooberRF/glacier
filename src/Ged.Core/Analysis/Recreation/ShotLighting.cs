@@ -14,7 +14,7 @@ namespace Ged.Core.Analysis.Recreation;
 /// with its colour normalised so the brightest channel is 255, its brightness and its share of the highlights;</item>
 /// <item>the fog colour is the mean of the picture's upper third (sky or haze far away).</item>
 /// </list>
-/// The suggestions map these to the level: the main light's colour and an intensity (0.4-2.0, about 2.5 x the mean luminance: a dark shot gets dim lights; from how bright the
+/// The suggestions map these to the level: the main light's colour and an intensity (0.4-2.0, about 4.5 x the mean luminance: a dark shot gets dim lights; from how bright the
 /// the shot is overall), an ambient colour on the stock levels' scale (dark interiors carry 20-50 per channel)
 /// and the fog colour.
 /// </summary>
@@ -105,8 +105,10 @@ public static class ShotLighting
 
         int[] lightColor = lights.Count > 0 ? lights[0].Color : new[] { 255, 255, 255 };
         double keyBright = lights.Count > 0 ? lights[0].Brightness : p95;
-        // A dark shot wants dim lights, a bright one strong lights: about 2.5 x the mean luminance, 0.4-2.0.
-        double intensity = Math.Round(Math.Clamp(2.5 * mean * (0.85 + (0.3 * Math.Clamp(keyBright - mean, 0, 1))), 0.4, 2.0), 2);
+        // A dark shot wants dim lights, a bright one strong lights: about 4.5 x the mean luminance, 0.4-2.0. (The kit's
+        // lights are short, as the stock levels' are: on traced builds, ref.shot_exposure read their floors and walls
+        // about a stop under the shots at 2.5 x, so the factor carries that stop.)
+        double intensity = Math.Round(Math.Clamp(4.5 * mean * (0.85 + (0.3 * Math.Clamp(keyBright - mean, 0, 1))), 0.4, 2.0), 2);
 
         // The level ambient: the seen dark colour on the stock scale (about 0.6 of what the darkest quarter shows,
         // capped at 80 per channel so lights still read).

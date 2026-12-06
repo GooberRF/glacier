@@ -28,7 +28,7 @@ internal sealed class CliArguments
         "--json", "--attach", "--dry-run", "--allow-destructive", "--sealed", "--light", "--no-shadows",
         "--fail-on-holes", "--no-tag", "--no-build", "--build", "--markdown", "--lua", "--help", "-h", "--version",
         "--no-collapse", "--no-snapshot", "--no-install", "--stock-only", "--headless", "--read-only", "--promote", "--compare",
-        "--verbose", "--include-rejected",
+        "--verbose", "--include-rejected", "--stock",
     };
 
     private static readonly HashSet<string> Valued = new(StringComparer.Ordinal)
@@ -50,7 +50,7 @@ internal sealed class CliArguments
     private static readonly HashSet<string> RenderValued = new(StringComparer.Ordinal)
     {
         "--view", "--y", "--thickness", "--below", "--camera", "--look", "--fov", "--hfov", "--eye-height", "--region", "--room",
-        "--uid", "--mode", "--size", "--overlays",
+        "--uid", "--mode", "--size", "--overlays", "--range", "--margin",
     };
 
     /// <summary>The <c>spatial</c> and <c>grade</c> commands' switches (kept in <see cref="SpatialOptions"/>).</summary>
@@ -234,6 +234,9 @@ internal sealed class CliArguments
 
     /// <summary><c>modules list --include-rejected</c>: also modules the mapper rejected in curation.json.</summary>
     public bool IncludeRejected { get; private set; }
+
+    /// <summary><c>modules harvest --stock</c>: the RF install's stock level packfiles into group stock.</summary>
+    public bool Stock { get; private set; }
 
     /// <summary><c>run --label &lt;text&gt;</c>: appended to the undo label.</summary>
     public string? Label { get; private set; }
@@ -465,6 +468,7 @@ internal sealed class CliArguments
             case "--no-install": NoInstall = true; break;
             case "--stock-only": StockOnly = true; break;
             case "--include-rejected": IncludeRejected = true; break;
+            case "--stock": Stock = true; break;
             case "--headless": Headless = true; break;
             case "--read-only": ReadOnly = true; break;
             case "--verbose": Verbose = true; break;

@@ -156,6 +156,9 @@ public sealed class ScriptContext
     /// </summary>
     public TimeSpan ScriptElapsed => _runClock.Elapsed - _hostClock.Elapsed;
 
+    /// <summary>Wall-clock time since the current run started, host operations included (<c>ged.clock()</c>).</summary>
+    public TimeSpan RunElapsed => _runClock.Elapsed;
+
     /// <summary>
     /// Diagnostic: facade methods called by the current run (counted by the script engine at each
     /// Lua → C# method entry; property reads are not counted). Surfaced as <see cref="ScriptRunResult.FacadeCalls"/>.
@@ -430,6 +433,13 @@ public sealed class ScriptContext
     {
         _textureSizes ??= new TextureSizeLookup(Assets);
         return _textureSizes.GetOrDefault(name, (UvOps.DefaultTextureSize, UvOps.DefaultTextureSize));
+    }
+
+    /// <summary>The direction the bands of texture <paramref name="name"/> run, at any size (<see cref="TextureGrains.Pattern"/>), or none when it is unknown.</summary>
+    internal TextureGrain TexturePatternOf(string? name)
+    {
+        _textureSizes ??= new TextureSizeLookup(Assets);
+        return _textureSizes.GetPattern(name) ?? Editing.TextureGrain.None;
     }
 
     /// <summary>The grain of texture <paramref name="name"/> (<see cref="TextureGrains"/>), or none when it is unknown.</summary>

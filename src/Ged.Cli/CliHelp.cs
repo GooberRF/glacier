@@ -217,7 +217,9 @@ internal static class CliHelp
               that still fail it; flat-sided (prism) rock; and areas dressed far below the corpus
               norms. Every finding has a position, a UID where there is one (uids lists every brush
               involved, e.g. a bridge's deck or the brushes behind flat rock), and a fix. With an RF
-              install (--rf-dir or GED_RF_DIR) objects are tested with their real mesh bounds. The
+              install (--rf-dir or GED_RF_DIR) objects are tested with their real mesh bounds. A
+              detail piece held at both ends along its own axis (a rail between posts, a girder
+              between ribs) is supported; a sloped piece is measured along its length. The
               measurement has no time limit, so the same level gives the same findings on any machine;
               a check that could not run is listed under "skipped" and the report is not clean.
               Exit code 0 when clean, 1 with findings.
@@ -239,6 +241,7 @@ internal static class CliHelp
               a private preview build.
             """,
         ["modules"] = """
+            glacier-cli modules harvest --stock [--rf-dir <dir>] [--out <dir>] [--jobs <n>]
             glacier-cli modules harvest [--sources <file.json>] [--root <dir>] [--out <dir>] [--group <name>]
                                         [--rf-dir <dir> | --no-install] [--jobs <n>]
             glacier-cli modules harvest <level.rfl | pack.vpp> --group <name> --out <dir>
@@ -263,6 +266,11 @@ internal static class CliHelp
                         install (--rf-dir, GED_RF_DIR, research/rf-dirs.txt) tells stock textures
                         from custom ones; --group harvests one manifest group (or names the group
                         of a single level or packfile); --jobs sets the parallel workers.
+                        --stock harvests the install's stock level packfiles (levels1.vpp,
+                        levels2.vpp, levels3.vpp, levelsm.vpp; the install from --rf-dir, GED_RF_DIR or
+                        research/rf-dirs.txt) into group stock, written to --out, else the
+                        GED_MODULE_LIBRARY folder, else library/modules beside glacier-cli. About a
+                        minute.
               list      modules matching the filters, best score first (default 50; --limit).
                         --attach here is the attachment filter: wall, corner, floor, ceiling,
                         column, span, edge, opening or free.
@@ -314,6 +322,11 @@ internal static class CliHelp
                                   highest floor at or below the camera point, keeping the pitch)
               Framing (plan / ortho / iso; default: the whole level, or the plan's storey):
                 --region minx,miny,minz,maxx,maxy,maxz | --room <index> | --uid <uid>
+                --margin <f>      space added round the framing on each side, as a fraction of its
+                                  size (plan / ortho views). Default: 0 for --region (the image
+                                  frames exactly the region), 0.05 otherwise. The output's framing
+                                  line (--json: imageWorld, origin, worldPerPixel, margin) gives
+                                  the exact world box the image covers.
               Options:
                 --mode lit|textured|lightmaps|rooms|wireframe|seethrough|heights
                                   default lit (lightmaps; falls back to textures, then room
@@ -322,6 +335,8 @@ internal static class CliHelp
                                   height alone, every other surface grey, with the heights symbols
                                   and legend unless --overlays says otherwise: a clean image for
                                   Lua ref.heights to decode
+                --range min,max   heights: fix the colour bar's ends (metres) instead of taking
+                                  them from the reachable floor, e.g. a reference picture's legend
                 --size WxH        image size (default 1024x1024, at most 4096 per side)
                 --overlays <list> any of grid,scale,objects,labels,links,holes,legend,heights, or
                                   none (default for --plan: grid,scale,objects,labels,links,legend;
@@ -329,8 +344,12 @@ internal static class CliHelp
                                   unless nolegend is listed. holes runs a sealed leak check.
                                   icons / noicons in the list work like --icons / --no-icons.
                                   heights (--plan and --view top) marks how floors change height:
-                                  walkable floor tinted by height over the texture (colour bar in
-                                  the legend, blue low to red high), ramps and slopes with contour
+                                  the walkable floor players reach from the spawns (steps up to
+                                  0.6 m, slopes, falls, lifts; never through walls or glass) tinted
+                                  by height over the texture (colour bar in the legend, blue low to
+                                  red high: the reachable floor within 8 m of the spawns' heights);
+                                  floor out of reach is grey, and the top view shows the floor
+                                  under hanging rock or a roof; ramps and slopes with contour
                                   lines, white uphill chevrons and "y0 -> y1 m", stairs with tread
                                   lines, an uphill arrow and "y0 -> y1 m", drop edges (more than a
                                   0.6 m step, no ramp or stairs) as a heavy violet line with ticks
@@ -351,9 +370,9 @@ internal static class CliHelp
               The level's sky room (its skybox) is never framed or drawn as part of the level; a
               camera view shows it through show-sky faces as the game does (drawn from the sky
               room's centre; a flat sky colour when the level has none). Orthographic views without
-              --size take the framed geometry's proportions (a plan of a region: the part of it with
-              geometry in the slice); --view iso frames the drawn geometry (with --region: only the
-              region, the rest cut away).
+              --size take the framed box's proportions (a region: the region itself, plans too);
+              --view iso frames the drawn geometry (with --region: only the region, the rest cut
+              away).
               Plan view: +X is image right and +Z is image up. Overlay glyphs: player start (green),
               MP spawns (red / blue / purple = both teams / white = any), items (yellow diamonds),
               triggers (cyan squares + extent), events (orange triangles), keyframes and movers
@@ -429,7 +448,8 @@ internal static class CliHelp
               graph, sightlines, cover, cells, area_report, spawn_report, item_report, locations,
               setpieces (bridge spans, landmark heights, atria, largest spaces), purpose (bridges
               and flights that serve no route, route ledges, area ways out, misplaced rocks, orphan
-              cover, hidden landmarks) (they measure the level once: a few seconds). Points are x,y,z; --region is 6 numbers.
+              cover, hidden landmarks) (they measure the level once: a few seconds), lighting (the baked
+              lightmaps' floor / wall / ceiling luminance and ratios per room). Points are x,y,z; --region is 6 numbers.
               Every result reports the geometry's freshness (built / preview / stale, and what was
               measured). Use --json.
             """,

@@ -150,6 +150,27 @@ internal sealed class RecreationFloor
         return new RecreationFloor(pitch, i0, k0, w, h, counts, points) { CellCount = cells };
     }
 
+    /// <summary>The floor samples <paramref name="keep"/> accepts (given the cell centre's world x, z and the sample's height).</summary>
+    public RecreationFloor Where(Func<double, double, double, bool> keep)
+    {
+        ArgumentNullException.ThrowIfNull(keep);
+        var kept = new List<(int I, int K, FloorPoint P)>();
+        for (int c = 0; c < W * H; c++)
+        {
+            int i = (c % W) + I0, k = (c / W) + K0;
+            double x = (i + 0.5) * Pitch, z = (k + 0.5) * Pitch;
+            for (int j = _start[c]; j < _start[c + 1]; j++)
+            {
+                if (keep(x, z, _points[j].Y))
+                {
+                    kept.Add((i, k, _points[j]));
+                }
+            }
+        }
+
+        return FromSamples(Pitch, kept);
+    }
+
     /// <summary>The highest climb from one floor sample to a neighbour's (m): a step or a jump onto a ledge.</summary>
     public const double JumpUp = 1.5;
 

@@ -438,6 +438,12 @@
           "description": "Frame on one object or brush.",
           "minimum": 0
         },
+        "margin": {
+          "type": "number",
+          "description": "Margin per side, fraction of the frame (region: 0, else 0.05).",
+          "minimum": 0,
+          "maximum": 1
+        },
         "overlays": {
           "type": "string",
           "description": "Comma list of grid, scale, objects, labels, links, holes (leak check), legend, heights; or none. Default: grid,scale,objects,labels,links,legend."
@@ -455,6 +461,15 @@
             "heights"
           ],
           "default": "lit"
+        },
+        "range": {
+          "type": "array",
+          "description": "heights: colour bar min, max (m).",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "size": {
           "type": "string",
@@ -558,6 +573,12 @@
           "description": "Frame on one object or brush.",
           "minimum": 0
         },
+        "margin": {
+          "type": "number",
+          "description": "Margin per side, fraction of the frame (region: 0, else 0.05).",
+          "minimum": 0,
+          "maximum": 1
+        },
         "overlays": {
           "type": "string",
           "description": "Comma list of grid, scale, objects, labels, links, holes (leak check), legend, heights, icons (editor object icons; off by default in iso/camera); or none. Default: none."
@@ -575,6 +596,15 @@
             "heights"
           ],
           "default": "lit"
+        },
+        "range": {
+          "type": "array",
+          "description": "heights: colour bar min, max (m).",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "size": {
           "type": "string",
@@ -670,7 +700,7 @@
   {
     "name": "reference_edit",
     "title": "Reference edit",
-    "description": "add: store the image's crop (x, y, w, h px; snap moves it onto the panel frame) as reference id, with its area and notes. camera: set the camera reference_compare renders from: camera + look, or heading / pitch; move (forward, right, up m) and turn (heading, pitch deg) nudge it; hfov (default 90); eye_height (m above the floor under it). Marks in picture fractions give an estimate: horizon = pitch and roll, vp + vp_dir = heading, object (x, base, top, metres) = eye height, measure (x, base, top...) = heights in m; apply_estimate applies it; ignore (x, y, w, h) masks a weapon or caption. Writes only the reference set. Instant.",
+    "description": "add: store the image's crop as reference id, with its area and notes. camera: set the camera reference_compare renders from (camera + look, or heading / pitch; move and turn nudge it). Marks in picture fractions give an estimate: horizon = pitch and roll, vp + vp_dir = heading, object = eye height, measure = heights in m; apply_estimate applies it; ignore masks a weapon or caption. Writes only the reference set. Instant.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1127,7 +1157,8 @@
             "item_report",
             "setpieces",
             "purpose",
-            "locations"
+            "locations",
+            "lighting"
           ]
         },
         "p": {
@@ -1532,10 +1563,15 @@
   {
     "name": "harvest_modules",
     "title": "Harvest modules",
-    "description": "Reads library/sources.json's levels, or one level/packfile (source + group), read-only, and writes the library (index.json + one .rfg per module) to out, inside the allowed folders and outside every source folder. Deterministic. Seconds per level. Next: module_library.",
+    "description": "Reads the RF install's stock level packfiles (stock), library/sources.json's levels, or one level/packfile (source + group), read-only, and writes the library (index.json + one .rfg per module) to out, inside the allowed folders and outside every source folder. Deterministic. Seconds per level. Next: module_library.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "stock": {
+          "type": "boolean",
+          "description": "The RF install's levels*.vpp into group stock.",
+          "default": false
+        },
         "source": {
           "type": "string",
           "description": "One .rfl or .vpp instead of the manifest."

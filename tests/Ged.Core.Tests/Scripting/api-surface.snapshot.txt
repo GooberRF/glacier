@@ -155,6 +155,7 @@ field_info.slot:string
 field_info.type:string
 ged.allow_destructive:boolean
 ged.api_version:number
+ged.clock():number
 ged.confirm(string):boolean
 ged.conventions:string
 ged.describe(any):type_info
@@ -206,6 +207,7 @@ hole_report.positions:vec[]
 level.all_brushes():brush_query
 level.alpine:props
 level.audit(table?):table
+level.brush(number):brush
 level.brush(table):brush
 level.brush_count:number
 level.brush_from_points(table):brush
@@ -479,6 +481,7 @@ prefab_instance.uids:number[]
 props.all():table
 props.fields():field_info[]
 props.get(string):any
+props.props():table
 props.set(string,any):props
 props.set_many(table):props
 ref.calibrate(table):table
@@ -488,9 +491,11 @@ ref.heights(table):table
 ref.info():table
 ref.mask(table):table
 ref.mask_edit(table):table
+ref.match_sky(table):table
 ref.match_textures(table):table
 ref.open(string):table
 ref.shot_compare(table):table
+ref.shot_exposure(table):table
 ref.shot_lighting(table):table
 ref.shot_locate(table):table
 ref.shot_measure(table):table
@@ -550,6 +555,7 @@ spatial.cover(table?):table
 spatial.freshness():table
 spatial.graph(table?):table
 spatial.item_report():table
+spatial.lighting(table?):table
 spatial.locations(string,number?):table
 spatial.los(any,any):boolean
 spatial.point_info(any):table

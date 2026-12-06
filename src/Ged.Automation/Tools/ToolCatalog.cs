@@ -138,6 +138,8 @@ public static class ToolCatalog
         ToolArg Fresh() => new("fresh_build", "string",
             "Geometry for the image: auto (a quick preview build on a private copy when the level's geometry is missing or stale), preview, sealed, or none.",
             Enum: FreshBuild, Default: "auto", CommandArg: "build");
+        ToolArg Margin() => new("margin", "number", "Margin per side, fraction of the frame (region: 0, else 0.05).", Min: 0, Max: 1, CliFlag: "--margin");
+        ToolArg HeightsRange() => new("range", "array", "heights: colour bar min, max (m).", ItemsType: "number", Items: 2, CliFlag: "--range");
         ToolArg Room() => new("room", "integer", "Frame on compiled room N (see level_summary rooms).", Min: 0, CliFlag: "--room");
         ToolArg Uid() => new("uid", "integer", "Frame on one object or brush.", Min: 0, CliFlag: "--uid");
         ToolArg MaxChars() => new("max_chars", "integer",
@@ -272,7 +274,7 @@ public static class ToolCatalog
                     new ToolArg("y", "number", "Floor height of the storey in metres (default: under the Player Start).", CliFlag: "--y"),
                     new ToolArg("thickness", "number", "Keep geometry up to y + thickness (default 2).", Min: 0.1, Max: 1000, CliFlag: "--thickness"),
                     new ToolArg("below", "number", "Keep geometry down to y - below (default 1).", Min: 0, Max: 1000, CliFlag: "--below"),
-                    region, Room(), Uid(), Overlays("grid,scale,objects,labels,links,legend"), Mode(), Size(), Fresh(),
+                    region, Room(), Uid(), Margin(), Overlays("grid,scale,objects,labels,links,legend"), Mode(), HeightsRange(), Size(), Fresh(),
                 },
                 "image/png + {width, height, view, worldPerPixel, origin, pixelAxes, mapping, plan, framing, legend, objects[], geometry, notes[], path}",
                 ReturnsImage: true,
@@ -291,7 +293,7 @@ public static class ToolCatalog
                     new ToolArg("fov", "number", "iso / camera: vertical field of view in degrees (default 60).", Min: 10, Max: 120, CliFlag: "--fov"),
                     new ToolArg("hfov", "number", "iso / camera: horizontal fov instead (RF: 90).", Min: 10, Max: 170, CliFlag: "--hfov"),
                     new ToolArg("eye_height", "number", "camera: eye m above the floor below it.", Min: 0.05, Max: 200, CliFlag: "--eye-height"),
-                    region, Room(), Uid(), Overlays("none", icons: true), Mode(), Size(), Fresh(),
+                    region, Room(), Uid(), Margin(), Overlays("none", icons: true), Mode(), HeightsRange(), Size(), Fresh(),
                 },
                 "image/png + {width, height, view, projection, camera, worldPerPixel, origin?, viewProjection, framing, legend, objects[], geometry, notes[], path}",
                 ReturnsImage: true,
@@ -318,7 +320,7 @@ public static class ToolCatalog
 
             new("reference_edit", "reference", ToolSafety.Mutate,
                 "Register a reference crop (add) or set its matched camera and marks (camera).",
-                "add: store the image's crop (x, y, w, h px; snap moves it onto the panel frame) as reference id, with its area and notes. camera: set the camera reference_compare renders from: camera + look, or heading / pitch; move (forward, right, up m) and turn (heading, pitch deg) nudge it; hfov (default 90); eye_height (m above the floor under it). Marks in picture fractions give an estimate: horizon = pitch and roll, vp + vp_dir = heading, object (x, base, top, metres) = eye height, measure (x, base, top...) = heights in m; apply_estimate applies it; ignore (x, y, w, h) masks a weapon or caption. Writes only the reference set. Instant.",
+                "add: store the image's crop as reference id, with its area and notes. camera: set the camera reference_compare renders from (camera + look, or heading / pitch; move and turn nudge it). Marks in picture fractions give an estimate: horizon = pitch and roll, vp + vp_dir = heading, object = eye height, measure = heights in m; apply_estimate applies it; ignore masks a weapon or caption. Writes only the reference set. Instant.",
                 new[]
                 {
                     new ToolArg("op", "string", "add or camera.", Required: true, Enum: new[] { "add", "camera" }),
@@ -541,9 +543,10 @@ public static class ToolCatalog
 
             new("harvest_modules", "harvest", ToolSafety.Mutate,
                 "Harvest modules from levels (read-only) into a library folder.",
-                "Reads library/sources.json's levels, or one level/packfile (source + group), read-only, and writes the library (index.json + one .rfg per module) to out, inside the allowed folders and outside every source folder. Deterministic. Seconds per level. Next: module_library.",
+                "Reads the RF install's stock level packfiles (stock), library/sources.json's levels, or one level/packfile (source + group), read-only, and writes the library (index.json + one .rfg per module) to out, inside the allowed folders and outside every source folder. Deterministic. Seconds per level. Next: module_library.",
                 new[]
                 {
+                    new ToolArg("stock", "boolean", "The RF install's levels*.vpp into group stock.", Default: false, CliFlag: "--stock"),
                     new ToolArg("source", "string", "One .rfl or .vpp instead of the manifest."),
                     new ToolArg("group", "string", "Group name (single source) or group to harvest.", CliFlag: "--group"),
                     new ToolArg("out", "string", "The library/modules folder to write.", CliFlag: "--out"),
