@@ -40,6 +40,7 @@
 - **Mesh import** — bring in OBJ / FBX / glTF / DAE as brushes or mesh objects.
 - **Lighting quality beyond RED** — optional bounced light, ambient occlusion, soft shadows, corner-leak fixes, and mover shadows.
 - **Lua scripting** — automate the editor with a sandboxed Lua API, each run a single undo step.
+- **Command line & MCP server** — `glacier-cli` lets scripts and AI agents inspect, build, lint, render, and package levels, in the running editor or headless.
 - **Modern shell, cross-platform** — a command palette, fully bindable keymaps (RED Classic / Modern presets), dark/light themes, and toast notifications, on native Windows and Linux with Direct3D 11 and OpenGL renderers.
 
 **[→ Full feature catalog](docs/catalog.md)** for the complete, detailed breakdown.
@@ -52,6 +53,13 @@
 4. **Bake lighting.** Calculate Lightmaps / Calculate Lighting (**L** / **Shift+L**).
 5. **Create a level packfile.** Build a `.vpp` with the dependency scanner and review dialog.
 6. **Play.** **F7** Play Level, **F8** Play from Camera, **F9** Play in Multi, **F10** Play in Multi from Camera.
+
+## AI-assisted workflows
+
+An AI agent can build and edit levels with Glacier through `glacier-cli` or its MCP server (`glacier-cli mcp`), either on the level open in the editor while you watch or on level files by itself. In the editor, each script it runs is one undo step.
+
+- **[Setup](docs/ai/README.md)** — connect Claude Code or another agent, choose which tools it gets, and try example prompts.
+- **[Agent guide](docs/ai/AGENT-GUIDE.md)** — the reference to give the agent: commands, tools, the world model, and the design kit.
 
 ## Requirements
 

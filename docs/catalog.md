@@ -21,6 +21,7 @@ Throughout, features fall into three families: **stock** (Red Faction RED.exe pa
 - [Geometry & lighting](#geometry--lighting)
 - [Assets & packaging](#assets--packaging)
 - [Import / export & prefabs](#import--export--prefabs)
+- [Scripting & automation](#scripting--automation)
 - [Playtest](#playtest)
 - [Quality of life](#quality-of-life)
 
@@ -167,6 +168,9 @@ Two interactive dock panels on a shared pan/zoom canvas with a minimap:
   animations, textures, sounds, and event file references, and a review dialog (include /
   exclude, missing report, size stats). The level `.rfl` is written as the first entry.
 - **Dependency Graph panel** (see [Graph views](#graph-views)).
+- **Dependency listing and packaging without the UI** — list each asset's status (stock, custom,
+  or missing) and source, and build the `.vpp`, from `glacier-cli`, the MCP server, or Lua (see
+  [Scripting & automation](#scripting--automation)).
 - **Texture verifier**, a **level linter**, and a **level-statistics dashboard** with budget
   bars.
 - **Editor-only sidecar files** — the Link Graph's per-level `<level>.gedlayout.json` layout,
@@ -180,6 +184,18 @@ Two interactive dock panels on a shared pan/zoom canvas with a minimap:
 - **Export** static geometry to glTF, OBJ, and VRML, and brushes to `.v3m`.
 - **Prefab system** — save and place parameterized asset groups; a placed prefab bakes to
   plain RFL, and prefabs interoperate with `.rfg` import/export.
+
+## Scripting & automation
+
+- **Lua scripting** — a sandboxed API over the level, assets, and editor operations; each run is
+  a single undo step, and a dry run reports what a script does and rolls it back.
+- **`glacier-cli`** — run scripts, build, bake lighting, check for holes, lint, render, and
+  package from the command line, on level files or on the level open in the editor, with `--json`
+  output.
+- **MCP server** (`glacier-cli mcp`) — the same operations as typed tools for AI agents, with
+  rendered images returned directly. `--read-only` and `--profile` limit the tools offered.
+- See [AI-assisted level design](ai/README.md) for setup and the
+  [agent guide](ai/AGENT-GUIDE.md) for the commands and tools.
 
 ## Playtest
 
