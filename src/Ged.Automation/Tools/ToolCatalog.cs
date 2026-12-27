@@ -22,6 +22,22 @@ public enum ToolSafety
     Destructive,
 }
 
+/// <summary>What a tool is for, beyond its safety class: the tag <see cref="ToolProfiles"/> selects by.</summary>
+public enum ToolGroup
+{
+    /// <summary>Opening, building, checking, viewing and handing back a level.</summary>
+    Core,
+
+    /// <summary>Matching the level to reference pictures.</summary>
+    Reference,
+
+    /// <summary>The corpus norms: how released levels are proportioned.</summary>
+    Norms,
+
+    /// <summary>The detail module library and harvesting into it.</summary>
+    Modules,
+}
+
 /// <summary>One tool argument.</summary>
 /// <param name="Name">The tool-facing name (snake_case).</param>
 /// <param name="Type">JSON Schema type: string | number | integer | boolean | array | object.</param>
@@ -32,7 +48,7 @@ public enum ToolSafety
 /// <param name="Min">Inclusive minimum of a number / integer.</param>
 /// <param name="Max">Inclusive maximum of a number / integer.</param>
 /// <param name="CliFlag">The glacier-cli flag carrying the same value (null = positional or none).</param>
-/// <param name="ItemsType">The item type of an array argument.</param>
+/// <param name="ItemsType">The item type of an array argument: number or string.</param>
 /// <param name="CommandArg">The command argument it maps to (null = the camelCase of <paramref name="Name"/>; "" = handled by the tool mapping).</param>
 /// <param name="Items">The exact item count of an array argument.</param>
 /// <param name="MaxLength">The longest string accepted.</param>
@@ -69,6 +85,7 @@ public sealed record ToolArg(
 /// <param name="AttachOnly">Only offered when attached to the editor.</param>
 /// <param name="CliVerb">The glacier-cli verb that runs the same command (null = none).</param>
 /// <param name="FixedArgs">Command arguments the tool always sends (e.g. the catalog op or the plan view).</param>
+/// <param name="Group">What the tool is for (launch profiles select by it).</param>
 public sealed record ToolSpec(
     string Name,
     string Command,
@@ -82,7 +99,8 @@ public sealed record ToolSpec(
     bool HeadlessOnly = false,
     bool AttachOnly = false,
     string? CliVerb = null,
-    IReadOnlyDictionary<string, string>? FixedArgs = null)
+    IReadOnlyDictionary<string, string>? FixedArgs = null,
+    ToolGroup Group = ToolGroup.Core)
 {
     /// <summary>True when the tool can change the level or write files (hidden in a read-only session).</summary>
     public bool Mutates => Safety != ToolSafety.Read;
@@ -316,7 +334,8 @@ public static class ToolCatalog
                 "image/png + {op, kind, path, width, height, crop?, snapped?, reference?, read} | {op: list, count, references[]}",
                 ReturnsImage: true,
                 CliVerb: "ref",
-                FixedArgs: new Dictionary<string, string> { ["op"] = "view" }),
+                FixedArgs: new Dictionary<string, string> { ["op"] = "view" },
+                Group: ToolGroup.Reference),
 
             new("reference_edit", "reference", ToolSafety.Mutate,
                 "Register a reference crop (add) or set its matched camera and marks (camera).",
@@ -350,7 +369,8 @@ public static class ToolCatalog
                     RefsDir(),
                 },
                 "{op, refs, reference | id, camera{position, look, heading, pitch, hfov, vfov, eyeHeight?}, marks?, estimate{pitchDeg, rollDeg, headingDeg, eyeHeight, objectDistance, measurements[]}?, renderFlags, next, notes[]}",
-                CliVerb: "ref"),
+                CliVerb: "ref",
+                Group: ToolGroup.Reference),
 
             new("reference_compare", "reference", ToolSafety.Read,
                 "Render the level from a reference's camera beside the reference: one comparison sheet plus cues.",
@@ -371,7 +391,8 @@ public static class ToolCatalog
                 "image/png + {op, id, area, path, width, height, render, panel, camera{position, look, heading, pitch, hfov, floor?}, cues{reference, render, edgeOverlapReference, edgeOverlapRender, hints[]}, geometry, notes[]}",
                 ReturnsImage: true,
                 CliVerb: "ref",
-                FixedArgs: new Dictionary<string, string> { ["op"] = "compare" }),
+                FixedArgs: new Dictionary<string, string> { ["op"] = "compare" },
+                Group: ToolGroup.Reference),
 
             new("build", "build", ToolSafety.Mutate,
                 "Compile the level's geometry (sealed by default), optionally bake lighting.",
@@ -399,9 +420,9 @@ public static class ToolCatalog
 
             new("lint", "lint", ToolSafety.Read,
                 "Level linter: links, spawns, budgets, leaks, missing assets.",
-                "Runs the editor's linter on the open level: broken links, missing spawns, budget overruns, leaks, missing assets, each with a severity, message, UID and position. Errors come first; up to 100 findings are listed; info findings of category outOfNorm are corpus-norms design hints, never failures. Fast (skips the leak and norms checks on a preview build). Fix errors before handing back.",
+                "Runs the editor's linter on the open level: broken links, missing spawns, budget overruns, leaks, missing assets, each with a severity, message, UID, position and stable keys (code, id). Errors come first; up to 100 findings are listed; info findings of category outOfNorm are corpus-norms design hints, never failures. Fast (skips the leak and norms checks on a preview build). Fix errors before handing back.",
                 new[] { new ToolArg("min_severity", "string", "List only findings at or above: info (default), warning, error. Counts stay totals.", Enum: new[] { "info", "warning", "error" }, Default: "info", CliFlag: "--min-severity"), MaxChars() },
-                "{errors, warnings, info, findings[{severity, category, message, uid?, pos?, blocksSave}], notes[]}",
+                "{errors, warnings, info, findings[{severity, category, message, uid?, pos?, blocksSave, code, id, location{uid?, secondaryUid?, position?}}], notes[]}",
                 CliVerb: "lint"),
 
             new("norms", "norms", ToolSafety.Read,
@@ -413,7 +434,8 @@ public static class ToolCatalog
                     new ToolArg("gametype", "string", "One bucket of the metric: exemplar, overall, dm, ctf, sp, exemplar.dm, retail, ...", CommandArg: "bucket", CliFlag: "--gametype"),
                 },
                 "{generated, referenceBucket, corpus{}, metrics[{id, unit, reliability, use, doc, buckets[]}] | metric{id, unit, reliability, use, doc, reference, buckets{name: {n, p5, p25, p50, p75, p95}}}}",
-                CliVerb: "norms"),
+                CliVerb: "norms",
+                Group: ToolGroup.Norms),
 
             new("compare_to_norms", "norms", ToolSafety.Read,
                 "Compare the open level with the corpus norms (below / within / above).",
@@ -421,7 +443,8 @@ public static class ToolCatalog
                 Array.Empty<ToolArg>(),
                 "{referenceBucket, gametype?, status, comparisons[{metric, value, unit, bucket, p5, p25, p50, p75, p95, verdict, message?}], outOfNorm}",
                 CliVerb: "norms",
-                FixedArgs: new Dictionary<string, string> { ["compare"] = "true" }),
+                FixedArgs: new Dictionary<string, string> { ["compare"] = "true" },
+                Group: ToolGroup.Norms),
 
             new("spatial_query", "spatial", ToolSafety.Read,
                 "Spatial queries and design measurements.",
@@ -525,6 +548,37 @@ public static class ToolCatalog
                 CliVerb: "catalog",
                 FixedArgs: new Dictionary<string, string> { ["op"] = "textures" }),
 
+            new("dependencies", "dependencies", ToolSafety.Read,
+                "Assets the level references: stock, custom or missing.",
+                "Every texture, mesh, sound and other file the open level references, missing ones first: stock (every player has it), custom (players need it with the level) or missing, its file or packfile, and how many places use it. Needs the RF install to look files up. Instant. Fix missing files, then package_level.",
+                new[]
+                {
+                    new ToolArg("kind", "string", "texture, mesh, sound, animation, or one exact kind.", CliFlag: "--kind"),
+                    new ToolArg("status", "string", "Only these.", Enum: new[] { "stock", "custom", "missing" }, CliFlag: "--status"),
+                    new ToolArg("limit", "integer", "At most this many (default 200).", Default: AutomationCommands.DependenciesDefaultLimit, Min: 1, Max: AutomationCommands.DependenciesMaxLimit, CliFlag: "--limit"),
+                },
+                "{available, total, returned, truncated, counts{stock, custom, missing}, assets[{name, kind, status, source?, references}], note?}",
+                CliVerb: "dependencies"),
+
+            new("refresh_assets", "refresh-assets", ToolSafety.Read,
+                "Re-read the asset folders after adding files.",
+                "Call this after a texture or mesh was put in the RF install's user_maps folders, so list_textures, builds and renders use it. Counts the files added and removed since the folders were last read. Instant.",
+                Array.Empty<ToolArg>(),
+                "{available, added, removed, note?}",
+                CliVerb: "refresh-assets"),
+
+            new("package_level", "package", ToolSafety.Mutate,
+                "Pack the level and its custom files into a .vpp.",
+                "Writes a level packfile: the saved level plus the custom files it references; game files are left out. Unsaved changes are saved first, like save_level. Default: <level>.vpp beside the level; replacing any other file needs destructive actions, and inside the RF install only user_maps is allowed. dry_run writes nothing and lists the same files. Check dropped before sharing. Seconds.",
+                new[]
+                {
+                    new ToolArg("out", "string", "The .vpp to write instead.", CliFlag: "--out"),
+                    new ToolArg("exclude", "array", "File names to leave out.", ItemsType: "string", CliFlag: "--exclude"),
+                    new ToolArg("dry_run", "boolean", "List only.", Default: false, CliFlag: "--dry-run"),
+                },
+                "{path, dryRun, files[], totalBytes, dropped[{name, kind, reason}], stockSkipped, saved?, notes[]}",
+                CliVerb: "package"),
+
             new("module_library", "modules", ToolSafety.Read,
                 "Detail/architecture module library: stats, best matches, or one module.",
                 "Modules are recurring detail pieces harvested from released levels (pilaster, trims, frames, beam, railing, catwalk, stairs, pipe, machinery, rock...) with an anchor frame, stretch axes, repeating units, styles and a score. Without id: stats and the best matches. With id: the full entry. Needs no level; a missing library answers available=false.",
@@ -539,7 +593,8 @@ public static class ToolCatalog
                     new ToolArg("library", "string", "A library/modules folder.", CliFlag: "--modules"),
                 },
                 "{available, reason?, library, stats{}, total, modules[] | module{}}",
-                CliVerb: "modules"),
+                CliVerb: "modules",
+                Group: ToolGroup.Modules),
 
             new("harvest_modules", "harvest", ToolSafety.Mutate,
                 "Harvest modules from levels (read-only) into a library folder.",
@@ -552,7 +607,8 @@ public static class ToolCatalog
                     new ToolArg("out", "string", "The library/modules folder to write.", CliFlag: "--out"),
                 },
                 "{levels_read, levels_failed, modules, rejected{}, by_category_group, output}",
-                CliVerb: "modules"),
+                CliVerb: "modules",
+                Group: ToolGroup.Modules),
 
             new("api_reference", "api", ToolSafety.Read,
                 "The Lua scripting reference: one global, type or member, or the index.",

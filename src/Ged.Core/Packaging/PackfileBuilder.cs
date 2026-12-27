@@ -44,12 +44,55 @@ public static class PackfileBuilder
         IEnumerable<PackDependency> dependencies,
         string outputPath)
     {
+        var builder = new VppBuilder();
+        PackfileBuildResult result = Select(levelRflBytes, levelFileName, dependencies, outputPath, (name, data) => builder.Add(name, data));
+
+        // Written beside the target first and then moved over it, so an existing packfile is replaced in place only by
+        // a complete one (a failed write leaves the old packfile as it was).
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        string temp = outputPath + ".tmp";
+        try
+        {
+            builder.Write(temp);
+            File.Move(temp, outputPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                File.Delete(temp);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>What <see cref="Build"/> would write for the same arguments; nothing is written.</summary>
+    public static PackfileBuildResult Preview(
+        byte[] levelRflBytes,
+        string levelFileName,
+        IEnumerable<PackDependency> dependencies,
+        string outputPath) =>
+        Select(levelRflBytes, levelFileName, dependencies, outputPath, (_, _) => { });
+
+    /// <summary>The one selection both a build and its preview use: hands every packed file to <paramref name="add"/>, in order.</summary>
+    private static PackfileBuildResult Select(
+        byte[] levelRflBytes,
+        string levelFileName,
+        IEnumerable<PackDependency> dependencies,
+        string outputPath,
+        Action<string, byte[]> add)
+    {
         ArgumentNullException.ThrowIfNull(levelRflBytes);
         ArgumentException.ThrowIfNullOrEmpty(levelFileName);
         ArgumentNullException.ThrowIfNull(dependencies);
         ArgumentException.ThrowIfNullOrEmpty(outputPath);
 
-        var builder = new VppBuilder();
         var packed = new List<string>();
         var unreadable = new List<string>();
         var tooLong = new List<string>();
@@ -62,7 +105,7 @@ public static class PackfileBuilder
             throw new ArgumentException($"Level file name '{levelFileName}' is too long for a VPP entry.", nameof(levelFileName));
         }
 
-        builder.Add(levelFileName, levelRflBytes);
+        add(levelFileName, levelRflBytes);
         seen.Add(levelFileName);
         packed.Add(levelFileName);
         total += levelRflBytes.Length;
@@ -88,32 +131,10 @@ public static class PackfileBuilder
                 continue;
             }
 
-            builder.Add(name, data);
+            add(name, data);
             seen.Add(name);
             packed.Add(name);
             total += data.Length;
-        }
-
-        // Written beside the target first and then moved over it, so an existing packfile is replaced in place only by
-        // a complete one (a failed write leaves the old packfile as it was).
-        string? dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        string temp = outputPath + ".tmp";
-        try
-        {
-            builder.Write(temp);
-            File.Move(temp, outputPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temp))
-            {
-                File.Delete(temp);
-            }
         }
 
         return new PackfileBuildResult

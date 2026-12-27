@@ -77,6 +77,12 @@ public sealed record ScriptServices
     public AssetVfs? Assets { get; init; }
 
     /// <summary>
+    /// The host's asset refresh for <c>assets.refresh()</c> (it also renews the host's own texture caches and asset
+    /// browser). Null = re-read the folders of <see cref="Assets"/> directly.
+    /// </summary>
+    public Func<AssetRescanResult?>? RefreshAssets { get; init; }
+
+    /// <summary>
     /// The game's object class tables for <c>catalog</c> and class validation in
     /// <c>level.place{}</c>. Null ⇒ loaded lazily from <see cref="Assets"/> when a VFS is mounted,
     /// else <see cref="GameCatalogs.Empty"/>.

@@ -37,7 +37,7 @@ internal sealed class CliArguments
         "--jobs", "--limit", "--root", "--snapshot", "--debug-render",
         "--since", "--max-changes", "--what", "--kind", "--class", "--name", "--tag", "--offset", "--filter",
         "--label", "--min-severity", "--metric", "--gametype", "--bucket",
-        "--allow-write", "--scratch", "--tools", "--deny-tools", "--max-image", "--log", "--pipeline", "--density", "--codec",
+        "--status", "--exclude", "--open", "--allow-write", "--scratch", "--tools", "--deny-tools", "--max-image", "--log", "--pipeline", "--density", "--codec",
     };
 
     /// <summary>The <c>render</c> command's switches (kept in <see cref="RenderOptions"/>).</summary>
@@ -252,6 +252,15 @@ internal sealed class CliArguments
 
     /// <summary><c>lint --min-severity info|warning|error</c>.</summary>
     public string? MinSeverity { get; private set; }
+
+    /// <summary><c>dependencies --status stock|custom|missing</c>.</summary>
+    public string? Status { get; private set; }
+
+    /// <summary><c>package --exclude a,b</c>: file names to leave out of the packfile.</summary>
+    public string? Exclude { get; private set; }
+
+    /// <summary><c>mcp --open &lt;level&gt;</c>: the level a headless server opens at start-up.</summary>
+    public string? Open { get; private set; }
 
     /// <summary><c>mcp --headless</c>.</summary>
     public bool Headless { get; private set; }
@@ -500,6 +509,9 @@ internal sealed class CliArguments
             case "--bucket":
                 Bucket = Bucket is null || Bucket == value ? value : throw new UsageException("Give the norms bucket once (--gametype or --bucket).");
                 break;
+            case "--status": Status = value; break;
+            case "--exclude": Exclude = value; break;
+            case "--open": Open = value; break;
             case "--allow-write": AllowWrites.Add(value); break;
             case "--scratch": Scratch = value; break;
             case "--tools": Tools = value; break;

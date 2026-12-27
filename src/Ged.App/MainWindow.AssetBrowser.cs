@@ -599,6 +599,27 @@ public sealed partial class MainWindow
         _dispatcher.ShowMessage("Textures reloaded.");
     }
 
+    /// <summary>
+    /// Re-reads the install's loose folders for a script or a command-line request: Reload Textures and Reload Meshes
+    /// together, plus folders created since the mount and the build's cached texture traits. Null without an install.
+    /// </summary>
+    private AssetRescanResult? RefreshAssets()
+    {
+        if (_session.Vfs is not { } vfs || _session.RfInstallDir is not { } install)
+        {
+            return null;
+        }
+
+        AssetRescanResult result = GameMount.Rescan(vfs, install);
+        _buildController?.TextureTraits?.Invalidate();
+        _thumbs.Clear();
+        _meshThumbs.Clear();
+        PopulateAbCategories();
+        PopulateCategories();
+        RebuildAbMeshGrid();
+        return result;
+    }
+
     private void ReloadMeshes()
     {
         _session.Vfs?.Rescan();

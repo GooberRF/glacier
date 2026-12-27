@@ -1572,7 +1572,13 @@ glacier-cli modules sheet --rf-dir "C:\Games\RedFaction" --out modulesheet</pre>
             files, and run scripts that delete or save. In the editor this also needs the setting below.</td></tr>
           <tr><td><code>--allow-write &lt;folder&gt;</code></td><td>Another folder it may save to (the level's folder, your install's
             <code>user_maps</code> and the scripts library always are).</td></tr>
-          <tr><td><code>--tools</code> / <code>--deny-tools</code></td><td>Offer only, or never, the named tools.</td></tr>
+          <tr><td><code>--open &lt;level&gt;</code></td><td>Start on level files with this level already open. With
+            <code>--read-only</code>, the assistant can look at, check and render that level and nothing else.</td></tr>
+          <tr><td><code>--profile &lt;name&gt;</code></td><td>Which set of tools to offer: <code>full</code> (the default) is
+            all of them, <code>build</code> leaves out reference pictures, corpus norms and the module library, and
+            <code>inspect</code> has only the tools that change nothing. A shorter list leaves the assistant more room
+            for your level.</td></tr>
+          <tr><td><code>--tools</code> / <code>--deny-tools</code></td><td>Within the profile, offer only, or never, the named tools.</td></tr>
         </tbody>
       </table></div>
       <ul>

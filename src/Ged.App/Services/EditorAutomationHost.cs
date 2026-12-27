@@ -45,6 +45,9 @@ internal interface IEditorAutomationShell
     /// <summary>Refreshes the scene + panels after an external change to the document.</summary>
     void AfterExternalChange();
 
+    /// <summary>Re-reads the mounted install's loose folders and refreshes the asset browser; null when none is mounted.</summary>
+    AssetRescanResult? RefreshAssets();
+
     /// <summary>Writes one activity line to the Log panel and the status bar.</summary>
     void LogActivity(string message);
 }
@@ -84,6 +87,8 @@ internal sealed class EditorAutomationHost : IAutomationHost
     public PathAllowList PathPolicy { get; }
 
     public DependencyScanOptions CreateScanOptions() => _shell.Session.BuildScanOptions();
+
+    public AssetRescanResult? RefreshAssets() => _shell.RefreshAssets();
 
     public Task<T> RunOnDocumentThreadAsync<T>(Func<Task<T>> work, CancellationToken cancellation)
     {

@@ -52,6 +52,7 @@ public sealed class McpCliParityTests
             ("list_classes", new { kind = "Event", filter = "Mess" }, new[] { "catalog", "classes", "--kind", "Event", "--filter", "Mess" }),
             ("describe_class", new { kind = "Event", @class = "Message" }, new[] { "catalog", "describe", "--kind", "Event", "--class", "Message" }),
             ("list_textures", null, new[] { "catalog", "textures" }),
+            ("dependencies", new { kind = "texture", limit = 5 }, new[] { "dependencies", level, "--kind", "texture", "--limit", "5" }),
             ("grade_level", new { gametype = "dm" }, new[] { "grade", level, "--gametype", "dm" }),
             ("spatial_query", new { op = "walk" }, new[] { "spatial", "walk", level }),
             ("spatial_query", new { op = "raycast", p = new[] { 0.0, 1, 0 }, dir = new[] { 1.0, 0, 0 } }, new[] { "spatial", "raycast", level, "--from", "0,1,0", "--dir", "1,0,0" }),

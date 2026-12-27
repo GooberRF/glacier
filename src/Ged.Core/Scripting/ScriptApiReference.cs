@@ -45,6 +45,8 @@ public static class ScriptApiReference
         ("object_query", typeof(ScriptObjectQuery), "A chainable object set: where/each/select/move/delete."),
         ("brush_query", typeof(ScriptBrushQuery), "A chainable brush set: where/each/select/move/set_texture/delete, plus bulk UV, texture-role, flag and time-order edits (one undo node each)."),
         ("asset_usage", typeof(ScriptAssetUsage), "One where-used record."),
+        ("asset_dependency", typeof(ScriptAssetDependency), "One asset the level references, with who has it."),
+        ("asset_refresh", typeof(ScriptAssetRefresh), "What assets.refresh() found."),
         ("lint_report", typeof(ScriptLintReport), "A lint run's merged findings + counts."),
         ("lint_finding", typeof(ScriptLintFinding), "One lint finding."),
         ("op_report", typeof(ScriptOpReport), "The outcome of a heavy operation."),

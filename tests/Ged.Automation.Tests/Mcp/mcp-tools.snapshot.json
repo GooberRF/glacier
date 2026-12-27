@@ -1056,7 +1056,7 @@
   {
     "name": "lint",
     "title": "Lint",
-    "description": "Runs the editor's linter on the open level: broken links, missing spawns, budget overruns, leaks, missing assets, each with a severity, message, UID and position. Errors come first; up to 100 findings are listed; info findings of category outOfNorm are corpus-norms design hints, never failures. Fast (skips the leak and norms checks on a preview build). Fix errors before handing back.",
+    "description": "Runs the editor's linter on the open level: broken links, missing spawns, budget overruns, leaks, missing assets, each with a severity, message, UID, position and stable keys (code, id). Errors come first; up to 100 findings are listed; info findings of category outOfNorm are corpus-norms design hints, never failures. Fast (skips the leak and norms checks on a preview build). Fix errors before handing back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1509,6 +1509,95 @@
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true
+    }
+  },
+  {
+    "name": "dependencies",
+    "title": "Dependencies",
+    "description": "Every texture, mesh, sound and other file the open level references, missing ones first: stock (every player has it), custom (players need it with the level) or missing, its file or packfile, and how many places use it. Needs the RF install to look files up. Instant. Fix missing files, then package_level.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "texture, mesh, sound, animation, or one exact kind."
+        },
+        "status": {
+          "type": "string",
+          "description": "Only these.",
+          "enum": [
+            "stock",
+            "custom",
+            "missing"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "At most this many (default 200).",
+          "minimum": 1,
+          "maximum": 5000,
+          "default": 200
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Dependencies",
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "refresh_assets",
+    "title": "Refresh assets",
+    "description": "Call this after a texture or mesh was put in the RF install's user_maps folders, so list_textures, builds and renders use it. Counts the files added and removed since the folders were last read. Instant.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Refresh assets",
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "package_level",
+    "title": "Package level",
+    "description": "Writes a level packfile: the saved level plus the custom files it references; game files are left out. Unsaved changes are saved first, like save_level. Default: <level>.vpp beside the level; replacing any other file needs destructive actions, and inside the RF install only user_maps is allowed. dry_run writes nothing and lists the same files. Check dropped before sharing. Seconds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "out": {
+          "type": "string",
+          "description": "The .vpp to write instead."
+        },
+        "exclude": {
+          "type": "array",
+          "description": "File names to leave out.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "List only.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Package level",
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
     }
   },
   {

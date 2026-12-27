@@ -191,6 +191,8 @@ public sealed class AutomationBridgeTests
 
         public void AfterExternalChange() => ExternalChanges++;
 
+        public Ged.Core.Assets.AssetRescanResult? RefreshAssets() => Session.Vfs?.Rescan();
+
         public void LogActivity(string message) => Activity.Add(message);
 
         ScriptServices? IScriptEnvironment.BuildServices(IScriptProgressSink progress, IScriptConfirmation confirmation) =>

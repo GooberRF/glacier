@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using Ged.App.Services;
+using Ged.Core.Assets;
 using Ged.Core.Model;
 
 namespace Ged.App;
@@ -37,6 +38,8 @@ public sealed partial class MainWindow : IEditorAutomationShell
         AfterMutation();
         RefreshStatistics();
     }
+
+    AssetRescanResult? IEditorAutomationShell.RefreshAssets() => RefreshAssets();
 
     void IEditorAutomationShell.LogActivity(string message) => LogAutomation(message);
 

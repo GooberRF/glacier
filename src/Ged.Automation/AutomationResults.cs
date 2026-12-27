@@ -412,7 +412,17 @@ public sealed class HolesResult
     public const int HolesLimit = 500;
 }
 
-/// <summary>A lint finding: <c>{ severity, category, message, uid?, secondaryUid?, pos?, blocksSave }</c>.</summary>
+/// <summary>Where a lint finding is: <c>{ uid?, secondaryUid?, position? }</c> (empty for a level-wide finding).</summary>
+public sealed class LintLocationDto
+{
+    public int? Uid { get; init; }
+
+    public int? SecondaryUid { get; init; }
+
+    public double[]? Position { get; init; }
+}
+
+/// <summary>A lint finding: <c>{ severity, category, message, uid?, secondaryUid?, pos?, blocksSave, code, id, location }</c>.</summary>
 public sealed class LintFindingDto
 {
     /// <summary>"info", "warning", or "error".</summary>
@@ -430,6 +440,14 @@ public sealed class LintFindingDto
     public double[]? Pos { get; init; }
 
     public bool BlocksSave { get; init; }
+
+    /// <summary>The stable key of the category, e.g. "level.broken_link" (<see cref="Ged.Core.Linting.LintKeys"/>).</summary>
+    public string Code { get; init; } = string.Empty;
+
+    /// <summary><see cref="Code"/> plus the UID or position the finding is about.</summary>
+    public string Id { get; init; } = string.Empty;
+
+    public LintLocationDto Location { get; init; } = new();
 }
 
 /// <summary><c>lint</c>: the linter's findings (errors first) plus severity counts.</summary>
@@ -444,6 +462,102 @@ public sealed class LintResult
     public List<LintFindingDto> Findings { get; init; } = new();
 
     /// <summary>Caveats about this run (e.g. the leak check was skipped on unsealed preview geometry).</summary>
+    public List<string> Notes { get; init; } = new();
+}
+
+/// <summary>One asset the level references.</summary>
+public sealed class AssetRowDto
+{
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>What the level uses it as, e.g. "faceTexture", "meshObject", "ambientSound".</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>"stock" (a retail or Alpine Faction packfile), "custom", "missing", or "unknown" without an install.</summary>
+    public string Status { get; init; } = string.Empty;
+
+    /// <summary>The loose file's full path, or the packfile's name.</summary>
+    public string? Source { get; init; }
+
+    /// <summary>How many places reference it.</summary>
+    public int References { get; init; }
+}
+
+/// <summary>How many of the level's assets each status has (before any filter).</summary>
+public sealed class AssetCountsDto
+{
+    public int Stock { get; init; }
+
+    public int Custom { get; init; }
+
+    public int Missing { get; init; }
+}
+
+/// <summary><c>dependencies</c>: the assets the level references (missing first, then custom, then stock).</summary>
+public sealed class DependenciesResult
+{
+    /// <summary>False when no install is mounted (every status is then "unknown").</summary>
+    public bool Available { get; init; }
+
+    /// <summary>How many assets match the filters.</summary>
+    public int Total { get; init; }
+
+    public int Returned { get; init; }
+
+    public bool Truncated { get; init; }
+
+    public AssetCountsDto Counts { get; init; } = new();
+
+    public List<AssetRowDto> Assets { get; init; } = new();
+
+    public string? Note { get; init; }
+}
+
+/// <summary><c>refresh-assets</c>: what changed in the loose asset folders since they were last read.</summary>
+public sealed class RefreshAssetsResult
+{
+    /// <summary>False when no install is mounted.</summary>
+    public bool Available { get; init; }
+
+    public int Added { get; init; }
+
+    public int Removed { get; init; }
+
+    public string? Note { get; init; }
+}
+
+/// <summary>A file the level references that its packfile leaves out.</summary>
+public sealed class DroppedFileDto
+{
+    public string Name { get; init; } = string.Empty;
+
+    public string Kind { get; init; } = string.Empty;
+
+    public string Reason { get; init; } = string.Empty;
+}
+
+/// <summary><c>package</c>: the level packfile written (or, for a dry run, what it would hold).</summary>
+public sealed class PackageResult
+{
+    public string Path { get; init; } = string.Empty;
+
+    public bool DryRun { get; init; }
+
+    /// <summary>The packed file names, the level first.</summary>
+    public List<string> Files { get; init; } = new();
+
+    /// <summary>The size of the packed files.</summary>
+    public long TotalBytes { get; init; }
+
+    /// <summary>Referenced files left out, each with the reason (game files are only counted in <see cref="StockSkipped"/>).</summary>
+    public List<DroppedFileDto> Dropped { get; init; } = new();
+
+    /// <summary>Referenced files every player has, so they are not packed.</summary>
+    public int StockSkipped { get; init; }
+
+    /// <summary>The save made first, when the level had unsaved changes or no current build.</summary>
+    public SaveResult? Saved { get; init; }
+
     public List<string> Notes { get; init; } = new();
 }
 

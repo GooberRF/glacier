@@ -115,6 +115,23 @@ public sealed class HeadlessAutomationHost : IAutomationHost, IDisposable
         _assetsShared = true;
     }
 
+    /// <summary>Called after <see cref="RefreshAssets"/> (an owner's other caches of the same install renew with it).</summary>
+    public Action? AssetsRefreshed { get; set; }
+
+    /// <inheritdoc />
+    public AssetRescanResult? RefreshAssets()
+    {
+        if (Assets is not { } vfs || RfInstallDir is not { } install)
+        {
+            return null;
+        }
+
+        AssetRescanResult result = GameMount.Rescan(vfs, install);
+        _traits?.Invalidate();
+        AssetsRefreshed?.Invoke();
+        return result;
+    }
+
     private void ReleaseAssets()
     {
         if (_assetsShared)
@@ -225,6 +242,7 @@ public sealed class HeadlessAutomationHost : IAutomationHost, IDisposable
             Document = doc,
             Brushes = _brushes,
             Assets = Assets,
+            RefreshAssets = RefreshAssets,
             InstallDirectory = RfInstallDir,
             ScanOptionsFactory = CreateScanOptions,
             BuildSettings = BuildSettings,

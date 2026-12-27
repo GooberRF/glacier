@@ -254,10 +254,14 @@ assets = {}
 assets.available = nil  --- boolean
 --- A brush_query over the brushes with at least one face using this texture.
 function assets:brushes_using(texture) end  --- returns brush_query
+--- Every asset the level references (textures, meshes, sounds, ...) as asset_dependency[]: name, kind, status ("stock", "custom", "missing", "unknown"), source and number of references.
+function assets:dependencies() end  --- returns asset_dependency[]
 --- True when the mounted asset library has a file with this name (e.g. "rock02.tga").
 function assets:exists(name) end  --- returns boolean
 --- True when the level references this asset (texture, mesh, sound…) anywhere.
 function assets:is_used(name) end  --- returns boolean
+--- Re-reads the install's loose asset folders so files added since (e.g. in user_maps/textures) can be used; returns an asset_refresh (added, removed). Changes no level data.
+function assets:refresh() end  --- returns asset_refresh
 --- Replaces texture old with new on every brush face in the level (one undo step) and returns how many faces changed.
 function assets:replace_texture(old_texture, new_texture) end  --- returns number
 --- Every texture the level uses as texture_info[], sorted by name: stock = every player has it; unresolved ones have exists = false. The portability check.

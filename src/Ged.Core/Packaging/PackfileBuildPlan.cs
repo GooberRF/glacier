@@ -115,6 +115,10 @@ public sealed class PackfileBuildPlan
         return PackfileBuilder.Build(levelRflBytes, LevelFileName, Selection, OutputPath);
     }
 
+    /// <summary>What <see cref="Build"/> would pack with the current selection; nothing is written.</summary>
+    public PackfileBuildResult Preview(byte[] levelRflBytes) =>
+        PackfileBuilder.Preview(levelRflBytes, LevelFileName, Selection, OutputPath);
+
     /// <summary>
     /// The default packfile of a saved level, used by Create Level Packfile and <c>ops.package</c>:
     /// <c>&lt;level folder&gt;\&lt;level name without extension&gt;.vpp</c>, rewritten in place when it exists.

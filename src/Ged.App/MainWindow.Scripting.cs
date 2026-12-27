@@ -271,6 +271,7 @@ public sealed partial class MainWindow : IScriptEnvironment
             Metadata = _metadata,
             PrefabsDirectory = PrimaryPrefabDir(),
             Assets = _session.Vfs,
+            RefreshAssets = RefreshAssets,
             Catalogs = _session.Catalogs,
             InstallDirectory = _session.RfInstallDir,
             ScanOptionsFactory = _session.BuildScanOptions,

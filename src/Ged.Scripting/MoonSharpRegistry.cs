@@ -52,6 +52,8 @@ internal static class MoonSharpRegistry
             RegisterSnake<ScriptObjectQuery>();
             RegisterSnake<ScriptBrushQuery>();
             RegisterSnake<ScriptAssetUsage>();
+            RegisterSnake<ScriptAssetDependency>();
+            RegisterSnake<ScriptAssetRefresh>();
             RegisterSnake<ScriptLintReport>();
             RegisterSnake<ScriptLintFinding>();
             RegisterSnake<ScriptOpReport>();

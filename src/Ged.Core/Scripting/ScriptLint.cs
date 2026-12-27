@@ -26,7 +26,7 @@ public sealed class ScriptLint
         var options = new LintOptions { Vfs = _ctx.Assets, CheckNorms = true, FileName = System.IO.Path.GetFileName(_ctx.Document.Path ?? string.Empty) };
         LintReport report = LevelLinter.Lint(_ctx.Document.Rfl, options);
         var findings = report.Findings
-            .Select(f => new ScriptLintFinding(f.Severity.ToString(), f.Category.ToString(), f.Message, f.Uid ?? -1, f.Location))
+            .Select(f => new ScriptLintFinding(f.Severity.ToString(), f.Category.ToString(), f.Code, f.Message, f.Uid ?? -1, f.Location))
             .Concat(_contributed)
             .ToList();
         return new ScriptLintReport(findings);
@@ -37,7 +37,7 @@ public sealed class ScriptLint
     public void Add(string severity, string message, int uid = -1)
     {
         string sev = NormalizeSeverity(severity);
-        _contributed.Add(new ScriptLintFinding(sev, "Script", message ?? string.Empty, uid));
+        _contributed.Add(new ScriptLintFinding(sev, "Script", LintKeys.ScriptCode, message ?? string.Empty, uid));
         _ctx.Log.Emit(sev == "Error" ? ScriptLogLevel.Error : sev == "Warning" ? ScriptLogLevel.Warning : ScriptLogLevel.Info,
             $"lint: {message}");
     }
@@ -87,10 +87,11 @@ public sealed class ScriptLintReport
 /// <summary>A single lint finding surfaced to Lua.</summary>
 public sealed class ScriptLintFinding
 {
-    internal ScriptLintFinding(string severity, string category, string message, int uid, Vec3? location = null)
+    internal ScriptLintFinding(string severity, string category, string code, string message, int uid, Vec3? location = null)
     {
         Severity = severity;
         Category = category;
+        Code = code;
         Message = message;
         Uid = uid;
         Location = location;
@@ -103,6 +104,14 @@ public sealed class ScriptLintFinding
     /// <summary>Lua: <c>finding.category</c>.</summary>
     [ScriptDoc("The finding category (e.g. \"BrokenLink\", \"GeometryLeak\", \"Script\" for lint.add findings).")]
     public string Category { get; }
+
+    /// <summary>Lua: <c>finding.code</c>.</summary>
+    [ScriptDoc("The stable key of the category (e.g. \"level.broken_link\"; \"level.script\" for lint.add findings).", Since = 2)]
+    public string Code { get; }
+
+    /// <summary>Lua: <c>finding.id</c>.</summary>
+    [ScriptDoc("The code plus what the finding is about: \":uid\", else \"@x,y,z\", else the code alone. The same problem keeps its id between runs.", Since = 2)]
+    public string Id => LintKeys.Id(Code, Uid >= 0 ? Uid : null, Location);
 
     /// <summary>Lua: <c>finding.message</c>.</summary>
     [ScriptDoc("The finding text.")]

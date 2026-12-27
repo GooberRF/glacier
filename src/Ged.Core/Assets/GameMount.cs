@@ -64,33 +64,11 @@ public static class GameMount
             }
         }
 
-        string userMaps = Path.Combine(installDir, options.UserMapsDirName);
-        string userTextures = Path.Combine(userMaps, "textures");
-
-        // 2. user_maps/textures/<subdir> as "Custom - <subdir>" categories.
-        if (Directory.Exists(userTextures))
+        // 2-5. The install's own loose folders.
+        foreach ((string dir, string? category, string[] extensions) in LooseFolders(installDir, options))
         {
-            foreach (string sub in Directory.EnumerateDirectories(userTextures)
-                         .OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
-            {
-                string label = "Custom - " + Path.GetFileName(sub);
-                sources.Add(new DirectoryAssetSource(sub, category: label, recursive: false,
-                    extensions: TextureExtensions));
-            }
-
-            // 3. user_maps/textures root loose textures ("Custom").
-            sources.Add(new DirectoryAssetSource(userTextures, category: "Custom", recursive: false,
-                extensions: TextureExtensions));
+            sources.Add(new DirectoryAssetSource(dir, category, recursive: false, extensions: extensions));
         }
-
-        // 4. user_maps loose files (meshes/levels/etc.).
-        if (Directory.Exists(userMaps))
-        {
-            sources.Add(new DirectoryAssetSource(userMaps, recursive: false, extensions: LooseAssetExtensions));
-        }
-
-        // 5. Install-root loose files (mod overrides dropped next to the exe).
-        sources.Add(new DirectoryAssetSource(installDir, recursive: false, extensions: LooseAssetExtensions));
 
         // 6a. Caller-supplied extra VPPs.
         foreach (string vpp in options.ExtraVpps)
@@ -122,6 +100,72 @@ public static class GameMount
 
         return new AssetVfs(sources);
     }
+
+    /// <summary>
+    /// Brings a mounted install up to date with its loose folders (<see cref="AssetVfs.Rescan"/>). Folders created
+    /// after the mount (<c>user_maps</c>, <c>user_maps/textures</c> or a texture sub-folder) are mounted at their
+    /// standard place first, so their files count as added.
+    /// </summary>
+    public static AssetRescanResult Rescan(AssetVfs vfs, string installDir, GameMountOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(vfs);
+        ArgumentNullException.ThrowIfNull(installDir);
+        options ??= new GameMountOptions();
+        AssetRescanResult result = vfs.Rescan();
+        int added = result.Added;
+
+        // Lowest priority first: each new folder goes directly above the standard folder that follows it.
+        IAssetSource? below = null;
+        foreach ((string dir, string? category, string[] extensions) in LooseFolders(installDir, options).AsEnumerable().Reverse())
+        {
+            IAssetSource? mounted = vfs.Sources.FirstOrDefault(s => s is DirectoryAssetSource d && SamePath(d.DirectoryPath, dir));
+            if (mounted is null)
+            {
+                mounted = new DirectoryAssetSource(dir, category, recursive: false, extensions: extensions);
+                int at = below is null ? 0 : vfs.Sources.ToList().IndexOf(below);
+                vfs.InsertSource(at, mounted);
+                added += mounted.EnumerateFiles().Count();
+            }
+
+            below = mounted;
+        }
+
+        return new AssetRescanResult(added, result.Removed);
+    }
+
+    /// <summary>The loose folders of an install that exist now, in mount order, with their category and file types.</summary>
+    private static List<(string Dir, string? Category, string[] Extensions)> LooseFolders(string installDir, GameMountOptions options)
+    {
+        var folders = new List<(string, string?, string[])>();
+        string userMaps = Path.Combine(installDir, options.UserMapsDirName);
+        string userTextures = Path.Combine(userMaps, "textures");
+
+        // user_maps/textures/<subdir> as "Custom - <subdir>" categories, then the textures folder itself ("Custom").
+        if (Directory.Exists(userTextures))
+        {
+            foreach (string sub in Directory.EnumerateDirectories(userTextures)
+                         .OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                folders.Add((sub, "Custom - " + Path.GetFileName(sub), TextureExtensions));
+            }
+
+            folders.Add((userTextures, "Custom", TextureExtensions));
+        }
+
+        // user_maps loose files (meshes/levels/etc.).
+        if (Directory.Exists(userMaps))
+        {
+            folders.Add((userMaps, null, LooseAssetExtensions));
+        }
+
+        // Install-root loose files (mod overrides dropped next to the exe).
+        folders.Add((installDir, null, LooseAssetExtensions));
+        return folders;
+    }
+
+    private static bool SamePath(string a, string b) => string.Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private static readonly string[] TextureExtensions =
     {

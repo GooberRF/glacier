@@ -466,9 +466,34 @@ internal static class CliHelp
               and the set pieces (bridge span, landmark and atrium heights). The verdict is data
               (exit 0); --fail-on review|fail exits 6 when the verdict is at least that bad.
             """,
+        ["dependencies"] = """
+            glacier-cli dependencies <level.rfl> [--kind <kind>] [--status stock|custom|missing] [--limit <n>]
+              Lists every asset the level references, missing ones first: its kind, whether every player
+              has it (stock: the retail packfiles and alpinefaction.vpp), whether players need it with
+              the level (custom) or no mounted folder or packfile has it (missing), the file or packfile
+              it comes from, and how many places use it. --kind takes texture, mesh, sound or animation,
+              or one exact kind such as faceTexture. Needs a Red Faction install (--rf-dir).
+            """,
+        ["refresh-assets"] = """
+            glacier-cli refresh-assets --attach
+              Makes the running editor re-read the install's loose asset folders, so a texture or mesh
+              added to user_maps since it started can be used, and prints how many files appeared and
+              disappeared. Without --attach there is nothing to refresh: every command reads them afresh.
+            """,
+        ["package"] = """
+            glacier-cli package <level.rfl> [--out <path.vpp>] [--exclude <a,b>] [--dry-run] [--allow-destructive]
+              Packs the level and the custom files it references into a level packfile: <level>.vpp
+              beside the level, or --out. Game files are left out. Unsaved changes, and missing or stale
+              geometry, are saved first with the rules of 'save'. The report lists the packed files, the
+              files left out with the reason, and any packfile beside the level that is now out of date.
+              --dry-run writes nothing and lists the same files. Replacing a packfile other than the
+              level's own needs --allow-destructive. Inside the Red Faction install only user_maps may
+              receive packfiles. Needs a Red Faction install (--rf-dir).
+            """,
         ["mcp"] = """
-            glacier-cli mcp [--attach | --headless] [--read-only] [--allow-destructive] [--allow-write <dir>]…
-                            [--scratch <dir>] [--tools <a,b>] [--deny-tools <a,b>] [--max-image <px>]
+            glacier-cli mcp [--attach | --headless] [--open <level.rfl>] [--read-only] [--allow-destructive]
+                            [--allow-write <dir>]… [--scratch <dir>] [--profile full|build|inspect]
+                            [--tools <a,b>] [--deny-tools <a,b>] [--max-image <px>]
                             [--rf-dir <dir>] [--log <file>]
               Runs a Model Context Protocol server on standard input/output, so an AI assistant (for
               example Claude Code or Claude Desktop) can open, script, build, check, render and save
@@ -480,6 +505,8 @@ internal static class CliHelp
               --attach          always work in the running editor (if none answers yet, every tool says
                                 so and retries; it reconnects after the editor restarts)
               --headless        always run a window-less session
+              --open <level.rfl>  open this level before serving (implies --headless); with --read-only
+                                the tools can look at it but not change it
               --read-only       offer only the tools that never change the level or write files
               --allow-destructive  let tools discard unsaved changes, overwrite other existing files,
                                 and let scripts delete, save and package (off by default); in the
@@ -489,7 +516,10 @@ internal static class CliHelp
                                 folder, the RF install's user_maps and the scripts library always are
               --scratch <dir>   where rendered images are written (default: a temporary folder that
                                 is removed when the server exits)
-              --tools <a,b>     offer only these tools; --deny-tools <a,b> never offer these
+              --profile <name>  the tool set: full (default), build (without the reference-matching,
+                                norms and module-library tools) or inspect (only the tools that never
+                                change the level or write files)
+              --tools <a,b>     offer only these tools of the profile; --deny-tools <a,b> never offer these
               --max-image <px>  the largest rendered image side (default 1024, at most 1568)
               --log <file>      write diagnostics to this file
               Every script run is one undo step labelled "AI: <script>"; the undo tool only takes back
@@ -501,7 +531,7 @@ internal static class CliHelp
     /// <summary>The verbs whose option lines are generated from the tool catalog (their tools' CLI flags).</summary>
     private static readonly HashSet<string> GeneratedOptionVerbs = new(StringComparer.Ordinal)
     {
-        "redo", "checkpoint", "diff", "inspect", "query", "catalog", "spatial", "grade", "ref",
+        "redo", "checkpoint", "diff", "inspect", "query", "catalog", "spatial", "grade", "ref", "dependencies", "package",
     };
 
     /// <summary>
@@ -560,6 +590,9 @@ internal static class CliHelp
               modules harvest|list|show|stats
                                            the detail/architecture module library (help modules)
               save <level>                 save with the editor's save rules (--out <path>)
+              dependencies <level>         assets the level uses: stock, custom or missing
+              package <level>              pack the level and its custom files into a .vpp (--dry-run)
+              refresh-assets --attach      make the editor re-read its asset folders
               render <level> --out <png>   floor plan / view image + pixel-to-world mapping
               ref add|view|list|camera|compare|scale
                                            match the level to reference screenshots (help ref)

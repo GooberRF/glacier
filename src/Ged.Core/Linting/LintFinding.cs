@@ -158,6 +158,16 @@ public sealed record LintFinding(
     bool BlocksSave = false,
     Vec3? Location = null)
 {
+    /// <summary>The stable machine-readable key of the finding's category, e.g. <c>level.broken_link</c> (<see cref="LintKeys.Code"/>).</summary>
+    public string Code => LintKeys.Code(Category);
+
+    /// <summary>
+    /// <see cref="Code"/> plus what the finding is about: <c>:&lt;uid&gt;</c>, else <c>@&lt;x&gt;,&lt;y&gt;,&lt;z&gt;</c>,
+    /// else the code alone (<see cref="LintKeys.Id"/>). The same problem keeps its id from run to run; two findings of
+    /// one category about the same object share it.
+    /// </summary>
+    public string Id => LintKeys.Id(Code, Uid, Location);
+
     public override string ToString()
     {
         string loc = Uid is int u ? $" [uid {u}]" : string.Empty;

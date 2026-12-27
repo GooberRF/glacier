@@ -90,7 +90,8 @@ and the full log. Use `--json` whenever you need numbers, positions or UIDs.
 `summary <rfl> [--detail brief|normal|full]`, `save <rfl> [--out <rfl>]`,
 `render <rfl> --out <png> [view options]`, `open <rfl> --attach`, `undo --attach [--steps <n>]`,
 `redo --attach [--steps <n>]`, `inspect <uid> <rfl>`, `query <rfl> [--kind|--class|--name|--tag|--region]`,
-`catalog kinds|classes|describe|textures`, `ref add|view|list|camera|compare|scale` (match the level to
+`catalog kinds|classes|describe|textures`, `dependencies <rfl> [--kind <kind>] [--status stock|custom|missing]`,
+`package <rfl> [--out <vpp>] [--exclude <file>] [--dry-run]`, `refresh-assets --attach`, `ref add|view|list|camera|compare|scale` (match the level to
 reference screenshots, section 6), `checkpoint <name> --attach`, `diff --since <name> --attach`,
 `hello --attach`, `api [--markdown|--lua] [--member <name>]`, `help [command]`. Useful `run` flags:
 `--build` / `--light` (compile, or compile and bake, after the run and before saving), `--dry-run`
@@ -115,6 +116,12 @@ command in their MCP configuration, for example:
 { "mcpServers": { "glacier": { "command": "C:\\Games\\Glacier\\glacier-cli.exe", "args": ["mcp"] } } }
 ```
 
+`--open <level.rfl>` starts a headless server with that level open, so even a read-only one
+(`--read-only --headless --open x.rfl`) has something to inspect. `--profile` shortens the tool list:
+`full` (default) offers every tool, `build` leaves out reference matching, the corpus norms and the
+module library, and `inspect` keeps only the tools that change nothing; `--tools` and `--deny-tools`
+narrow the profile further. `session_info` names the profile in use.
+
 `glacier-cli help mcp` lists every option. The host starts the server itself; nothing listens on a
 network port.
 
@@ -122,7 +129,7 @@ network port.
 
 | Mode | Started with | What the tools act on |
 |---|---|---|
-| Headless | `glacier-cli mcp --headless` | A window-less session with one level at a time and none at start: call `open_level` (a `.rfl` path) or `new_level`. The level persists across calls until you open another; nothing is written until `save_level`. |
+| Headless | `glacier-cli mcp --headless` | A window-less session with one level at a time and none at start (unless the server was given `--open`): call `open_level` (a `.rfl` path) or `new_level`. The level persists across calls until you open another; nothing is written until `save_level`. |
 | Attached | `glacier-cli mcp --attach` | The level open in the running editor, while the designer watches. `open_level` / `new_level` replace the editor's level. With no editor running, every tool answers `editor_unavailable` and retries on the next call. |
 | Default | `glacier-cli mcp` | Attached when an editor answered at startup, headless otherwise; fixed until the server restarts. |
 
@@ -139,6 +146,13 @@ destructive step is refused, tell the designer what you wanted to do and let the
 them with Ctrl+Z; the `undo` tool takes back only automation steps (`AI:` or `CLI:`) and refuses
 when the designer edited after you. `redo` re-applies only steps this session undid. Read tools
 never touch the undo history, the unsaved-changes flag or the compiled geometry.
+
+**Handing a level over.** `dependencies` lists every file the level needs and whether it is `stock`
+(ships with the game or Alpine Faction), `custom` or `missing`. When a texture or mesh is added to
+`user_maps` while you work, call `refresh_assets` so lists, scripts and renders see it. `package_level`
+writes `<level>.vpp` beside the saved level with the custom files it uses, saving the level first when it
+has unsaved changes; run it with `dry_run` to see exactly what it would pack, and read `dropped` for the
+files left out and why. Into the Red Faction install it writes only under `user_maps`.
 
 **`build` is sealed here** (the CLI defaults to a preview build), because your next step is almost
 always `check_holes` and `lint`.
@@ -203,6 +217,9 @@ Each tool matches a `glacier-cli` verb:
 | `list_classes` | `catalog` | no | Class names of a placeable kind (items, entities, clutter, events). |
 | `describe_class` | `catalog` | no | Fields, links and description of a kind or class. |
 | `list_textures` | `catalog` | no | Texture names in the mounted RF install, with provenance. |
+| `dependencies` | `dependencies` | no | Assets the level references: stock, custom or missing. |
+| `refresh_assets` | `refresh-assets` | no | Re-read the asset folders after adding files. |
+| `package_level` | `package` | yes | Pack the level and its custom files into a .vpp. |
 | `module_library` | `modules` | no | Detail/architecture module library: stats, best matches, or one module. |
 | `harvest_modules` | `modules` | yes | Harvest modules from levels (read-only) into a library folder. |
 | `api_reference` | `api` | no | The Lua scripting reference: one global, type or member, or the index. |
@@ -1947,7 +1964,8 @@ tool is in brackets):
 - [ ] `glacier-cli lint <rfl>` [`lint`]: 0 errors and 0 warnings, or each remaining finding explained.
       Info findings of category `outOfNorm` compare the level's proportions with the corpus norms
       (doorways, corridors, headroom, light density); they are design hints, never failures: mention
-      them, change the level only when the brief allows.
+      them, change the level only when the brief allows. Track a finding across runs by its `id`
+      (its `code`, such as `level.missing_asset`, plus the UID or position), not by its message.
 - [ ] `glacier-cli light <rfl> --save` [`build{light = true}`, then `save_level`] succeeded with no
       error messages (read any warnings).
 - [ ] A plan render of **every storey** reviewed (`--y <floor>`): rooms connect as intended, nothing

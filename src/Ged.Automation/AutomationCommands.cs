@@ -33,6 +33,7 @@ public sealed partial class AutomationCommands
     {
         "hello", "info", "new", "open", "run", "build", "holes", "lint", "summary", "analyze", "norms", "save", "undo", "redo",
         "checkpoint", "diff", "inspect", "query", "catalog", "api", "snapshot", "spatial", "grade", "modules", "harvest",
+        "dependencies", "refresh-assets", "package",
     };
 
     /// <summary>
@@ -139,6 +140,9 @@ public sealed partial class AutomationCommands
         "grade" => GradeAsync(r, ct),
         "modules" => ModulesAsync(r, ct),
         "harvest" => HarvestAsync(r, ct),
+        "dependencies" => DependenciesAsync(r, ct),
+        "refresh-assets" => Task.FromResult(RefreshAssets(r)),
+        "package" => PackageAsync(r, ct),
         _ => throw new AutomationException(AutomationErrorCodes.UnknownCommand,
             $"Unknown command '{r.Command}'. Commands: {string.Join(", ", Names)}."),
     };
@@ -568,6 +572,9 @@ public sealed partial class AutomationCommands
                 SecondaryUid = f.SecondaryUid,
                 Pos = Dto.V(f.Location),
                 BlocksSave = f.BlocksSave,
+                Code = f.Code,
+                Id = f.Id,
+                Location = new LintLocationDto { Uid = f.Uid, SecondaryUid = f.SecondaryUid, Position = Dto.V(f.Location) },
             }).ToList(),
             Notes = notes,
         });
@@ -894,9 +901,10 @@ public sealed partial class AutomationCommands
     /// crashes loading a level that has brushes but no compiled geometry, and an automated caller
     /// should never produce one by accident. Lighting stays opt-in (<c>--light</c>); a rebuild that
     /// leaves the level unlit says so in the result. With <paramref name="noBuild"/> a level without
-    /// compiled geometry is still written, with a warning.
+    /// compiled geometry is still written, with a warning. <paramref name="rebuildsPackfile"/> leaves out the
+    /// stale-packfile note of a packfile the caller is about to rewrite.
     /// </summary>
-    private async Task<SaveResult> SaveCoreAsync(string target, string prefix, CancellationToken ct, bool noBuild = false)
+    private async Task<SaveResult> SaveCoreAsync(string target, string prefix, CancellationToken ct, bool noBuild = false, bool rebuildsPackfile = false)
     {
         EditorDocument doc = RequireDocument();
         RequireSavable(doc);
@@ -920,6 +928,7 @@ public sealed partial class AutomationCommands
         string? previousPath = doc.Path;
         bool saveAs = previousPath is { } current && !AutomationScriptOperations.PathsEqual(current, target);
         HostSaveOutcome outcome = await _host.SaveAsync(target, saveAs, ct);
+        List<string> notes = doc.LastSaveNotes.Where(n => !rebuildsPackfile || !string.Equals(n, doc.LastStalePackfileNote, StringComparison.Ordinal)).ToList();
         _host.ReportActivity($"{prefix} saved {Path.GetFileName(outcome.Path)}");
         return new SaveResult
         {
@@ -935,7 +944,7 @@ public sealed partial class AutomationCommands
                 : LevelSavePolicy.NoticeText(outcome.Notice),
             Built = rebuilt,
             Warning = warning,
-            UpgradeNotes = doc.LastSaveNotes is { Count: > 0 } upgradeNotes ? upgradeNotes : null,
+            UpgradeNotes = notes.Count > 0 ? notes : null,
         };
     }
 

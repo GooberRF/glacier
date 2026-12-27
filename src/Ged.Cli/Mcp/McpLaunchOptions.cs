@@ -43,6 +43,12 @@ internal sealed class McpLaunchOptions
     /// <summary>The session's working folder (renders); null = a temporary folder removed on exit.</summary>
     public string? Scratch { get; init; }
 
+    /// <summary>The level a headless session opens before it serves (<c>--open</c>), or null.</summary>
+    public string? OpenLevel { get; init; }
+
+    /// <summary>The named tool set offered (<see cref="ToolProfiles"/>); <see cref="Tools"/> and <see cref="DenyTools"/> narrow it further.</summary>
+    public string Profile { get; init; } = ToolProfiles.Full;
+
     /// <summary>Offer only these tools (null = all).</summary>
     public IReadOnlySet<string>? Tools { get; init; }
 
@@ -66,6 +72,25 @@ internal sealed class McpLaunchOptions
             throw new UsageException("Use --attach or --headless, not both (without either, the server attaches when an editor answers).", "mcp");
         }
 
+        if (a.Attach && a.Open is not null)
+        {
+            throw new UsageException("--open loads a level file into a headless session; with --attach the tools work on the level open in the editor.", "mcp");
+        }
+
+        string profile = ToolProfiles.Full;
+        foreach ((string flag, string value) in a.SpatialOptions)
+        {
+            // --profile is also a 'spatial' option, so it arrives with those.
+            if (flag != "--profile")
+            {
+                throw new UsageException($"{flag} only applies to 'spatial' and 'grade'.", "mcp");
+            }
+
+            profile = ToolProfiles.Names.Contains(value, StringComparer.Ordinal)
+                ? value
+                : throw new UsageException($"--profile needs {string.Join(", ", ToolProfiles.Names)} (got '{value}').", "mcp");
+        }
+
         if (a.Positionals.Count > 0)
         {
             throw new UsageException($"Unexpected argument '{a.Positionals[0]}'.", "mcp");
@@ -76,10 +101,10 @@ internal sealed class McpLaunchOptions
             || a.TimeoutSeconds is not null || a.Build || a.NoShadows || a.Jobs is not null || a.Limit is not null || a.Roots.Count > 0
             || a.Since is not null || a.MaxChanges is not null || a.What is not null || a.Kind is not null || a.Class is not null
             || a.Name is not null || a.Tag is not null || a.Offset is not null || a.Filter is not null || a.StockOnly || a.Label is not null
-            || a.MinSeverity is not null)
+            || a.MinSeverity is not null || a.Exclude is not null || a.Status is not null)
         {
-            throw new UsageException("mcp takes only --attach, --headless, --read-only, --allow-destructive, --allow-write, --allow-import, --scratch, " +
-                "--tools, --deny-tools, --max-image, --rf-dir and --log.", "mcp");
+            throw new UsageException("mcp takes only --attach, --headless, --open, --read-only, --allow-destructive, --allow-write, --allow-import, --scratch, " +
+                "--profile, --tools, --deny-tools, --max-image, --rf-dir and --log.", "mcp");
         }
 
         if (a.MaxImage is int px && px > ToolCatalog.MaxImageSide)
@@ -99,7 +124,9 @@ internal sealed class McpLaunchOptions
 
         return new McpLaunchOptions
         {
-            Mode = a.Attach ? McpMode.Attach : a.Headless ? McpMode.Headless : McpMode.Auto,
+            Mode = a.Attach ? McpMode.Attach : a.Headless || a.Open is not null ? McpMode.Headless : McpMode.Auto,
+            OpenLevel = a.Open is null ? null : Path.GetFullPath(a.Open),
+            Profile = profile,
             ReadOnly = a.ReadOnly,
             AllowDestructive = a.AllowDestructive,
             AllowWrite = a.AllowWrites.Select(Path.GetFullPath).ToList(),
