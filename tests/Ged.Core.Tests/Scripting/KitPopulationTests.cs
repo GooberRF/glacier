@@ -179,23 +179,41 @@ public sealed class KitPopulationTests
             for i, l in ipairs(lights) do
               local f = lights.fixtures[i]
               local b = f.bounds
-              out[#out + 1] = string.format("%.3f,%.3f,%.3f|%.3f,%.3f|%s", l.pos.x, l.pos.y, l.pos.z, b.min.y, b.max.y, tostring(f.detail))
+              out[#out + 1] = string.format("%.3f,%.3f,%.3f|%.3f,%.3f|%s|%s|%s", l.pos.x, l.pos.y, l.pos.z, b.min.y, b.max.y, tostring(f.detail),
+                tostring(l:tags()["kit.part"]), tostring(l:get("type")))
             end
             return #lights .. ";" .. #lights.fixtures .. ";" .. #bare .. ";" .. #bare.fixtures .. ";" .. table.concat(out, ";")
             """);
         string[] parts = run.Result.ReturnValue!.Split(';');
-        Assert.Equal("6", parts[0]);   // 256 m² under 6 m: about 1.8 per 100 m², at least 1.7 -> a 3 x 2 grid
-        Assert.Equal("6", parts[1]);   // one fixture per light (no game tables: the detail lamp brush)
-        Assert.Equal("0", parts[3]);   // fixture = false: bare lights
+        // the stock plan in a 16 x 16 x 6 m room: two lamps on each wall, then a 2 x 2 grid of ceiling lights
+        Assert.Equal(parts[0], parts[1]);   // one fixture per light (no game tables: the detail lamp brushes)
+        Assert.Equal("0", parts[3]);        // fixture = false: bare lights
+        int wall = 0, ceiling = 0;
         foreach (string p in parts.Skip(4))
         {
             string[] q = p.Split('|');
             double[] pos = q[0].Split(',').Select(Num).ToArray();
             double[] fy = q[1].Split(',').Select(Num).ToArray();
-            Assert.Equal(6.0, fy[1], 3);                  // flush under the 6 m ceiling
-            Assert.True(pos[1] < fy[0] && pos[1] > fy[0] - 0.6, $"light at y {pos[1]} is not just under its fixture ({fy[0]})");
             Assert.Equal("true", q[2]);
+            if (q[3] == "wall_lamp")
+            {
+                // in front of its bracket on the wall, at body height
+                wall++;
+                Assert.InRange(pos[1], 2.2, 3.4);
+                Assert.True(Math.Min(Math.Abs(Math.Abs(pos[0]) - 8), Math.Abs(Math.Abs(pos[2]) - 8)) < 1.0, $"wall lamp at {q[0]} is not by a wall");
+            }
+            else
+            {
+                // a downlight under its fixture flush on the 6 m ceiling, hung at most 0.72 of the headroom up
+                ceiling++;
+                Assert.Equal(6.0, fy[1], 3);
+                Assert.Equal("Spot", q[4]);
+                Assert.True(pos[1] < fy[0] && pos[1] <= 0.72 * 6 + 0.01, $"ceiling light at y {pos[1]} is not hung under its fixture ({fy[0]})");
+            }
         }
+
+        Assert.Equal(8, wall);
+        Assert.Equal(4, ceiling);
 
         AssertAccepted(run);
     }

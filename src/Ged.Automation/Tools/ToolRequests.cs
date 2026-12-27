@@ -284,6 +284,14 @@ public static class ToolRequests
                 var copy = new JsonArray();
                 foreach (JsonNode? item in arr)
                 {
+                    if (a.ItemsType == "string")
+                    {
+                        copy.Add(item is JsonValue sv && sv.TryGetValue(out string? text)
+                            ? text
+                            : throw Usage($"{where} must contain only strings."));
+                        continue;
+                    }
+
                     double d = (item is null ? null : Number(item)) ?? throw Usage($"{where} must contain only numbers.");
                     copy.Add(d);
                 }

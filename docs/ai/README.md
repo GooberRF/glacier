@@ -42,7 +42,17 @@ claude mcp add glacier -- "<Glacier folder>\glacier-cli.exe" mcp
 
 (on Linux, `"<Glacier folder>/glacier-cli"`). By default the tools work on the level open in Glacier
 when the editor is running, and on level files otherwise; add `--attach` or `--headless` after `mcp`
-to choose. The skill and the server work together: the skill tells Claude when to use Glacier, the
+to choose. More options after `mcp`:
+
+- `--open <level.rfl>` starts a headless server with that level already open. With `--read-only`, the
+  agent can summarize, check and render that level and change nothing:
+  `glacier-cli mcp --read-only --headless --open mylevel.rfl`.
+- `--profile full|build|inspect` picks the set of tools offered, so an agent reads a shorter list.
+  `full` (the default) is everything; `build` leaves out the tools for reference pictures, corpus norms
+  and the module library; `inspect` has only the tools that change nothing. `--tools` and
+  `--deny-tools` (comma-separated tool names) narrow the profile further.
+
+The skill and the server work together: the skill tells Claude when to use Glacier, the
 server gives it the tools. `glacier-cli help mcp` lists the options, and *Help ▸ Help Topics*, "AI-assisted
 level design", explains the safety settings and how to undo what the agent did.
 

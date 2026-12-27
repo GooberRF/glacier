@@ -174,7 +174,7 @@ local function rec_of(m)
     sx = s.x, sy = s.y, sz = s.z, x0 = b.min.x, y0 = b.min.y, z0 = b.min.z, x1 = b.max.x, y1 = b.max.y, z1 = b.max.z,
     score = m.score, occ = m.occurrences, mount = m.mount_height, cgap = m.ceiling_gap, pitch = m.suggested_pitch,
     has_air = m.has_air, recess = m.recess_depth, brushes = m.brushes, source = m.source, sources = {}, textures = {}, fams = {},
-    tiles = #m.tiles, stretch = {}, brightness = m.brightness,
+    tiles = #m.tiles, stretch = {}, brightness = m.brightness, kept = m.verdict == "keep",
   }
   for i, sname in ipairs(m.styles) do r.styles[sname] = i end
   for _, src in ipairs(m.sources) do r.sources[src] = true end
@@ -272,7 +272,10 @@ local STYLE_CLASH = {
   mine = { "chrome", "clean", "marb", "admin", "carpet", "executive", "merc_", "hosp", "medfloor" },
 }
 
--- The modules of the categories passing ok(r), ranked by score x style weight (ties: id), as {r, w}.
+-- A curated keep's lead in the ranking (about one style step).
+local CURATED_LEAD = 0.6
+
+-- The modules of the categories passing ok(r), ranked by style weight, the mapper's curation and the selection score (ties: id), as {r, w}.
 local function ranked(ctx, cats, ok)
   local out = {}
   for _, cat in ipairs(cats) do
@@ -296,7 +299,9 @@ local function ranked(ctx, cats, ok)
           for _, word in ipairs(STYLE_CLASH[ctx.style] or {}) do if l:find(word, 1, true) then clash = clash + 1 break end end
         end
         clash = (#r.textures > 0) and clash / #r.textures or 0
-        local wgt = 0.35 * r.score + 0.9 * w + 0.45 * style_tex(r, ctx.style) + 0.6 * a - 0.8 * clash
+        -- A module the mapper kept in curation.json (the library's best, reviewed by eye) leads among those that suit
+        -- the style; the selection score already carries a small keep bonus.
+        local wgt = 0.35 * r.score + 0.9 * w + 0.45 * style_tex(r, ctx.style) + 0.6 * a - 0.8 * clash + (r.kept and CURATED_LEAD or 0)
         -- Harmony: a module much brighter than the room's walls (a glowing strip on dull concrete) reads as a
         -- sticker; it loses weight in proportion.
         if r.brightness and ctx.wall_brightness then
@@ -405,6 +410,15 @@ local function probe()
     air_exact = function(_, x, y, z) local wx, wz = xf_w(x, z) return pr:air_exact(wx, y, wz) end,
     air = function(_, x, y, z) local wx, wz = xf_w(x, z) return pr:air(wx, y, wz) end,
   }
+end
+
+-- The detail budget's coarsening (1, 2 or 3; kit.defaults.detail_budget) at a point of the current frame: its height
+-- over the floor below and the level's pressure. The call's highest is reported (record.coarse).
+local function coarse_at(ctx, x, y, z, pressure_only)
+  local wx, wz = xf_w(x, z)
+  local c = K.detail_coarse(wx, y, wz, pressure_only)
+  if c > (ctx.coarse or 1) then ctx.coarse = c end
+  return c
 end
 
 -- True when every sample point of the box (shrunk by 0.04 m) is open air: nothing solid there yet (walls,
@@ -525,6 +539,7 @@ end
 -- A horizontal cylinder along x or z (axis "x"/"z") or vertical ("y") between two coordinates.
 local function pcyl(ctx, part, role, what, axis, a0, a1, c1, c2, d, tex, sides)
   local len = a1 - a0
+  sides = K.sides_for(sides or 10, ctx.lod_c or 1) -- (the detail budget's coarsening of the piece being built)
   local spec
   if axis == "x" then
     spec = { shape = "cylinder", pos = { (a0 + a1) / 2, c1, c2 }, size = { d, len, d }, rot = { roll = 90 }, sides = sides or 10 }
@@ -537,6 +552,8 @@ local function pcyl(ctx, part, role, what, axis, a0, a1, c1, c2, d, tex, sides)
 end
 
 local function finish(ctx, extra)
+  for _, b in ipairs(ctx.trash or {}) do b:delete() end
+  ctx.trash = nil
   local note_text
   if ctx.fallback then
     note_text = "built hand-authored primitives: " .. table.concat(ctx.notes, "; ")
@@ -550,7 +567,7 @@ local function finish(ctx, extra)
     note_text = "library modules"
   end
   local r = { name = ctx.name, placed = ctx.placed, counts = ctx.counts, roles = ctx.roles, skipped = ctx.skipped,
-    fallback = ctx.fallback, note = note_text, brushes = ctx.brushes, style = ctx.style }
+    fallback = ctx.fallback, note = note_text, brushes = ctx.brushes, style = ctx.style, coarse = ctx.coarse or 1 }
   if extra then for k, v in pairs(extra) do r[k] = v end end
   return r
 end
@@ -1878,6 +1895,42 @@ local function railing_ok(r)
   return (r.stretch.x[2] - r.stretch.x[1]) >= 0.5 * r.sx
 end
 
+-- The detail budget on a placed library railing (coarsening c >= 2): its posts and balusters (pieces at most 0.5 m
+-- across in plan and 0.4 m or more tall) thinned to one every 1.6 m (c = 2) or 2.4 m (c = 3) along the leg (unit
+-- ux, uz in the current frame), the end posts kept; the rails stay.
+local function thin_posts(ctx, rec, ux, uz, c)
+  local spacing = c >= 3 and 2.4 or 1.6
+  local ox, oz = xf_w(0, 0)
+  local wx, wz = xf_w(ux, uz)
+  wx, wz = wx - ox, wz - oz
+  local posts = {}
+  for i, b in ipairs(rec.brushes) do
+    local bb = b.bounds
+    if bb.max.x - bb.min.x <= 0.5 and bb.max.z - bb.min.z <= 0.5 and bb.max.y - bb.min.y >= 0.4 then
+      posts[#posts + 1] = { i = i, uid = b.uid, s = (bb.min.x + bb.max.x) / 2 * wx + (bb.min.z + bb.max.z) / 2 * wz }
+    end
+  end
+  if #posts < 3 then return end
+  P.sort(posts, function(p, q) if p.s ~= q.s then return p.s < q.s end return p.uid < q.uid end)
+  local drop, last = {}, posts[1].s
+  for j = 2, #posts - 1 do
+    if posts[j].s - last < spacing - 1e-6 or posts[#posts].s - posts[j].s < 0.5 * spacing then drop[posts[j].uid] = true
+    else last = posts[j].s end
+  end
+  if next(drop) == nil then return end
+  local all = {}
+  for _, b in ipairs(ctx.brushes) do if not drop[b.uid] then all[#all + 1] = b end end
+  ctx.brushes = all
+  local keep, gone = {}, {}
+  for _, b in ipairs(rec.brushes) do
+    if drop[b.uid] then gone[#gone + 1] = b else keep[#keep + 1] = b end
+  end
+  rec.brushes = keep
+  -- (deleted when the call finishes: a deletion makes the shared probe re-read the level)
+  ctx.trash = ctx.trash or {}
+  for _, b in ipairs(gone) do ctx.trash[#ctx.trash + 1] = b end
+end
+
 -- One straight railing leg from a to b (floor points at the edge), walkable side unit (wx, wz).
 local function rail_leg(ctx, r, a, b, wx, wz, height)
   local dx, dz = b[1] - a[1], b[3] - a[3]
@@ -1885,6 +1938,8 @@ local function rail_leg(ctx, r, a, b, wx, wz, height)
   if L < 0.3 then return end
   local ux, uz = dx / L, dz / L
   local y = a[2]
+  -- the detail budget: a railing high over the floor below it, or in a level near its surface budget, keeps fewer posts
+  local lc = coarse_at(ctx, (a[1] + b[1]) / 2 + wx * 0.3, y + 0.3, (a[3] + b[3]) / 2 + wz * 0.3)
   if r then
     local f = frame_of(yaw_of(wx, wz))
     -- Local +X must run along a -> b: mirror when it runs the other way.
@@ -1893,13 +1948,14 @@ local function rail_leg(ctx, r, a, b, wx, wz, height)
     if nb then
       local mx, mz = (a[1] + b[1]) / 2, (a[3] + b[3]) / 2
       local ox, oy, oz = origin_for(f, (nb.x0 + nb.x1) / 2 * (mirror and -1 or 1), nb.y0, 0, mx + wx * 0.02, y, mz + wz * 0.02)
-      place(ctx, r, f, ox, oy, oz, L, height and r.stretch.y and height or nil, nil, "route", mirror)
+      local rec = place(ctx, r, f, ox, oy, oz, L, height and r.stretch.y and height or nil, nil, "route", mirror)
+      if lc >= 2 then thin_posts(ctx, rec, ux, uz, lc) end
       return
     end
   end
-  -- Post-and-rail: posts every <= 1.6 m, a top rail and a mid rail, 0.1 m in from the edge.
+  -- Post-and-rail: posts every <= 1.6 m (3.2 m, 4.8 m when coarser), a top rail and a mid rail, 0.1 m in from the edge.
   local h = height or 1.05
-  local n = max(1, ceil(L / 1.6))
+  local n = max(1, ceil(L / (1.6 * lc)))
   local list = {}
   local inx, inz = wx * 0.1, wz * 0.1
   for k = 0, n do
@@ -2216,6 +2272,10 @@ function kit.pipe_run(t)
       local lo, hi = min(a[ai], b[ai]), max(a[ai], b[ai])
       local c1, c2
       if axis == "x" then c1, c2 = a[2], a[3] elseif axis == "z" then c1, c2 = a[1], a[2] else c1, c2 = a[1], a[3] end
+      -- the detail budget: a leg high over the floor (or in a level near its surface budget) has fewer pipe sides,
+      -- flanges and brackets
+      local lc = coarse_at(ctx, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2)
+      ctx.lod_c = lc
       local placed_mod = false
       if pm and axis ~= "y" then
         local f = frame_of(axis == "x" and 0 or 270)
@@ -2231,8 +2291,8 @@ function kit.pipe_run(t)
       if not placed_mod then
         list[#list + 1] = pcyl(ctx, "pipe", "theme_detail", "pipe", axis, lo, hi, c1, c2, dia, ctx.pal.pipe)
       end
-      -- Flanges at the leg ends and every 4 m.
-      local m = max(1, floor((hi - lo) / 4 + 0.5))
+      -- Flanges at the leg ends and every 4 m (8 m, 12 m when coarser).
+      local m = max(1, floor((hi - lo) / (4 * lc) + 0.5))
       for q = 0, m do
         local at = lo + (hi - lo) * q / m
         local f0, f1 = at - 0.06, at + 0.06
@@ -2241,7 +2301,7 @@ function kit.pipe_run(t)
       end
       -- Brackets / hangers to the nearest surface at the pitch.
       if bp > 0 then
-        local nbk = max(1, floor((hi - lo) / bp))
+        local nbk = max(1, floor((hi - lo) / (bp * lc)))
         for q = 1, nbk do
           local at = lo + (hi - lo) * (q - 0.5) / nbk
           local px, py, pz
@@ -2270,6 +2330,7 @@ function kit.pipe_run(t)
     end
     if #list > 0 then prim_record(ctx, "pipe", "theme_detail", "pipe", list, pts[1], 0, { dia, dia, dia }) end
   end
+  ctx.lod_c = nil
   return finish(ctx, { points = pts })
 end
 

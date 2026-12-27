@@ -16,7 +16,7 @@ namespace Ged.Core.Scripting;
 /// its latest brushes. Results are tables shaped exactly like the CLI / MCP JSON; points are vec values.
 /// Measurements are cached per geometry and object layout, and budgeted (sample cap, time limit).
 /// </summary>
-[ScriptDoc("Spatial queries on the compiled geometry: raycast, los, point_info, clearance, walk, routes, graph, sightlines, cover, cells, area_report, spawn_report, item_report, locations, setpieces, purpose. Results carry geometry freshness.", Since = 2)]
+[ScriptDoc("Spatial queries on the compiled geometry: raycast, los, point_info, clearance, lighting, walk, routes, graph, sightlines, cover, cells, area_report, spawn_report, item_report, locations, setpieces, purpose. Results carry geometry freshness.", Since = 2)]
 public sealed class ScriptSpatial
 {
     /// <summary>Keys whose 3-number arrays become vec values in Lua results.</summary>
@@ -90,6 +90,11 @@ public sealed class ScriptSpatial
         Example = "for _, c in ipairs(spatial.cells().cell_list) do if c.bare then print(c.pos) end end", Since = 2)]
     [ScriptOptions(nameof(ScriptOptionSets.SpatialCells))]
     public Dictionary<string, object?> Cells(ScriptArgs? args = null) => Measure("spatial.cells", "cells", args, ScriptOptionSets.SpatialCells);
+
+    [ScriptDoc("Baked lighting from the stored lightmaps: floor / wall / ceiling luminance, wall_to_floor, ceiling_to_floor, upper_to_lower_wall and cv, overall and per room. Bake first (ops.light()).",
+        Example = "local L = spatial.lighting{} print(L.wall_to_floor, L.ceiling_to_floor, L.cv) for _, r in ipairs(L.rooms) do print(r.room, r.floor_area, r.cv) end", Since = 2)]
+    [ScriptOptions(nameof(ScriptOptionSets.SpatialLighting))]
+    public Dictionary<string, object?> Lighting(ScriptArgs? args = null) => Measure("spatial.lighting", "lighting", args, ScriptOptionSets.SpatialLighting);
 
     [ScriptDoc("An area report (region, around + radius, or the level): floor, widths, headroom, sky (outdoor_fraction counts sky faces), ceilings, walls, spaces, dressing, textures, items, spawns vs targets.",
         Example = "local r = spatial.area_report{around = {0, 0, 0}, radius = 16} print(r.floor_area, r.dressing_per100)", Since = 2)]
@@ -178,7 +183,7 @@ public sealed class ScriptSpatial
         {
             SpatialLevel level = SpatialLevel.FromDocument(_ctx.Document, null, f);
             var sizes = new Assets.TextureSizeLookup(_ctx.Assets);
-            return sizes.Available ? level.WithTextureSize(n => sizes.Get(n), n => sizes.GetGrain(n) ?? Editing.TextureGrain.None) : level;
+            return sizes.Available ? level.WithTextureSize(n => sizes.Get(n), n => sizes.GetGrain(n) ?? Editing.TextureGrain.None, n => sizes.GetPattern(n) ?? Editing.TextureGrain.None) : level;
         }
         catch (SpatialException ex)
         {

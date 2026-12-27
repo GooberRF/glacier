@@ -78,6 +78,71 @@ public sealed class ShotLocateTests
         }
     }
 
+    /// <summary>
+    /// Two storeys of the same room shape stacked (floors 0 and 4.5 m, a shaft through both), each with a respawn, and
+    /// beside them, sealed off, an exact copy of the building no player reaches.
+    /// </summary>
+    private static string Storeys(double ox) => FormattableString.Invariant($$"""
+        level.brush{pos = {{{ox}}, 2, 0}, size = {20, 4, 14}, air = true, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox}}, 6.5, 0}, size = {20, 4, 14}, air = true, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox + 7.5}}, 4.25, 0}, size = {3, 8.5, 4}, air = true, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox - 2}}, 2, 3}, size = {1, 4, 1}, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox - 2}}, 6.5, 3}, size = {1, 4, 1}, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox + 2}}, 2, -4}, size = {2, 4, 2}, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox + 2}}, 6.5, -4}, size = {2, 4, 2}, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox - 10.5}}, 1.5, -3}, size = {1.2, 3, 2.5}, air = true, texture = "mtl_floor01.tga"}
+        level.brush{pos = {{{ox - 10.5}}, 6, -3}, size = {1.2, 3, 2.5}, air = true, texture = "mtl_floor01.tga"}
+        """) + "\n";
+
+    [Fact]
+    public void Locate_Finds_The_Storey_The_Shot_Was_Taken_On_By_Default_And_With_A_Floor_Constraint()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ged-shot-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            EditorDocument doc = LevelTemplates.CreateNew(KitTestHarness.FixedDate);
+            Run(doc, Storeys(0) + Storeys(40) + """
+                level.place{kind = 'respawn', pos = {-6, 1, -4}}
+                level.place{kind = 'respawn', pos = {-6, 5.5, -4}}
+                ops.build()
+                return "ok"
+                """);
+
+            // The "screenshot": the upper storey of the reachable building, looking along the room past the pillars to the
+            // shaft that drops to the storey below.
+            var truth = new ShotPose(-6, 4.5 + 1.7, 1.5, 95, -6, 90);
+            ShotScene scene = ShotScene.Of(SpatialLevel.StoredGeometry(doc.Rfl)!, default);
+            string shot = Path.Combine(dir, "shot.png");
+            File.WriteAllBytes(shot, Ged.Core.IO.Tex.PngWriter.Encode(320, 240, ShotScene.Shade(scene.Perspective(truth, 320, 240), null)));
+
+            string Locate(string search) => Run(doc, $$"""
+                local l = ref.shot_locate{shot = [[{{shot}}]], fov = 90{{search}}}
+                local st = {}
+                for _, s in ipairs(l.storeys) do st[#st + 1] = string.format("%.2f", s.floor) end
+                return string.format("%.3f %.3f %.3f %s %s", l.best.x, l.best.floor, l.best.score, tostring(l.reachable), table.concat(st, ","))
+                """);
+
+            // By default: the upper storey of the building players reach (the sealed copy is the same picture).
+            string[] d = Locate(string.Empty).Split(' ');
+            Assert.InRange(Num(d[1]), 4.0, 5.0);
+            Assert.InRange(Num(d[0]), -10, 10);
+            Assert.Equal("true", d[3]);
+            Assert.Contains(d[4].Split(','), f => Math.Abs(Num(f)) < 0.5); // the storey below was compared too
+
+            // With the storey given (a floor y, or a band), and the storey below when asked for.
+            Assert.InRange(Num(Locate(", search = {floor = 4.5}").Split(' ')[1]), 4.0, 5.0);
+            Assert.InRange(Num(Locate(", search = {floor = {3, 6}}").Split(' ')[1]), 4.0, 5.0);
+            string[] low = Locate(", search = {floor = 0}").Split(' ');
+            Assert.InRange(Num(low[1]), -0.5, 0.5);
+            Assert.All(low[4].Split(','), f => Assert.InRange(Num(f), -0.75, 0.75));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Fact]
     public void Measure_Without_A_Build_Gives_The_Ray_And_The_Height_At_A_Distance()
     {

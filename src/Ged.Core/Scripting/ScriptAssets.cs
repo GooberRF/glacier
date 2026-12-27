@@ -72,6 +72,36 @@ public sealed class ScriptAssets
         }
     }
 
+    /// <summary>Lua: <c>assets.dependencies()</c> — every asset file the level references.</summary>
+    [ScriptDoc("Every asset the level references (textures, meshes, sounds, ...) as asset_dependency[]: name, kind, status (\"stock\", \"custom\", \"missing\", \"unknown\"), source and number of references.",
+        Example = "for _, d in ipairs(assets.dependencies()) do if d.status == \"missing\" then log.warn(d.name) end end", Since = 2)]
+    public ScriptAssetDependency[] Dependencies() =>
+        AssetListing.List(_ctx.Document.Rfl, _ctx.Assets, _ctx.Services.ScanOptionsFactory?.Invoke())
+            .Select(r => new ScriptAssetDependency(r))
+            .ToArray();
+
+    /// <summary>Lua: <c>assets.refresh()</c> — re-reads the loose asset folders.</summary>
+    [ScriptDoc("Re-reads the install's loose asset folders so files added since (e.g. in user_maps/textures) can be used; returns an asset_refresh (added, removed). Changes no level data.",
+        Example = "local r = assets.refresh() log.info(r.added .. \" new files\")", Since = 2)]
+    public ScriptAssetRefresh Refresh()
+    {
+        if (_ctx.Services.RefreshAssets is { } host)
+        {
+            return new ScriptAssetRefresh(host() ?? default);
+        }
+
+        if (_ctx.Assets is not { } vfs)
+        {
+            return new ScriptAssetRefresh(default);
+        }
+
+        AssetRescanResult result = _ctx.Services.InstallDirectory is { Length: > 0 } install
+            ? GameMount.Rescan(vfs, install)
+            : vfs.Rescan();
+        _ctx.Services.TextureTraits?.Invalidate();
+        return new ScriptAssetRefresh(result);
+    }
+
     /// <summary>Lua: <c>assets.is_used("tex")</c> — whether the level references an asset.</summary>
     [ScriptDoc("True when the level references this asset (texture, mesh, sound…) anywhere.", Example = "assets.is_used(\"rock02.tga\")")]
     public bool IsUsed(string name) => WhereUsed.IsUsed(_ctx.Document.Rfl, name);
@@ -159,6 +189,51 @@ public sealed class ScriptAssets
 
         return false;
     }
+}
+
+/// <summary>One asset the level references, surfaced by <c>assets.dependencies</c>.</summary>
+[ScriptDoc("One asset file the level references: name, kind, status, source and number of references.", Since = 2)]
+public sealed class ScriptAssetDependency
+{
+    private readonly AssetRow _row;
+
+    internal ScriptAssetDependency(AssetRow row) => _row = row;
+
+    [ScriptDoc("The file that is used (the name as the level writes it when nothing resolves).", Since = 2)]
+    public string Name => _row.Name;
+
+    [ScriptDoc("What the level uses it as (\"FaceTexture\", \"MeshObject\", \"AmbientSound\", ...).", Since = 2)]
+    public string Kind => _row.Kind.ToString();
+
+    [ScriptDoc("\"stock\" (every player has it), \"custom\" (players need it with the level), \"missing\", or \"unknown\" (no asset library mounted).", Since = 2)]
+    public string Status => _row.Status.ToString().ToLowerInvariant();
+
+    [ScriptDoc("The loose file's path or the packfile's name; nil when it does not resolve.", Since = 2)]
+    public string? Source => _row.Source;
+
+    [ScriptDoc("How many places reference it.", Since = 2)]
+    public int References => _row.References;
+
+    public override string ToString() => $"{Name} ({Status})";
+}
+
+/// <summary>The outcome of <c>assets.refresh</c>.</summary>
+[ScriptDoc("The outcome of assets.refresh: how many files were added and removed.", Since = 2)]
+public sealed class ScriptAssetRefresh
+{
+    internal ScriptAssetRefresh(AssetRescanResult result)
+    {
+        Added = result.Added;
+        Removed = result.Removed;
+    }
+
+    [ScriptDoc("How many files appeared since the folders were last read.", Since = 2)]
+    public int Added { get; }
+
+    [ScriptDoc("How many files are gone since the folders were last read.", Since = 2)]
+    public int Removed { get; }
+
+    public override string ToString() => $"{Added} added, {Removed} removed";
 }
 
 /// <summary>A single asset-usage record surfaced by <c>assets.where_used_by</c>.</summary>

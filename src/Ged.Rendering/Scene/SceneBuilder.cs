@@ -40,7 +40,7 @@ public static class SceneBuilder
             scene.Lightmaps = scene.Lightmaps.Concat(alpine.Pages).ToList();
         }
 
-        var batches = new Dictionary<(string Tex, int Lm, RenderPass Pass, float SU, float SV, bool Portal), GeometryBatch>();
+        var batches = new Dictionary<(string Tex, int Lm, RenderPass Pass, float SU, float SV, bool Portal, bool SkyRoom), GeometryBatch>();
         var uidPositions = new Dictionary<int, Vector3>();
         bool anyBounds = false;
         var boundsMin = new Vector3(float.MaxValue);
@@ -167,7 +167,7 @@ public static class SceneBuilder
         int moverUid,
         int lightmapCount,
         SceneBuildOptions options,
-        Dictionary<(string, int, RenderPass, float, float, bool), GeometryBatch> batches,
+        Dictionary<(string, int, RenderPass, float, float, bool, bool), GeometryBatch> batches,
         Action<Vector3> grow,
         HashSet<int>? visibleRooms,
         AlpineChartDisplay? alpine = null)
@@ -267,11 +267,11 @@ public static class SceneBuilder
             // Scroll velocity + the portal flag are part of the batch key so faces that
             // scroll at different rates never merge, and portal batches stay isolated. Sky
             // faces key on the baked sky diffuse in the alpha pass — distinct from portal
-            // batches and wall-textured faces.
-            var key = (texName, lmIndex, pass, su, sv, isPortal);
+            // batches and wall-textured faces. Sky-room faces key apart too: they draw unfogged.
+            var key = (texName, lmIndex, pass, su, sv, isPortal, skyRoomFace);
             if (!batches.TryGetValue(key, out GeometryBatch? batch))
             {
-                batch = new GeometryBatch(texName, lmIndex, pass) { ScrollU = su, ScrollV = sv };
+                batch = new GeometryBatch(texName, lmIndex, pass) { ScrollU = su, ScrollV = sv, NoFog = skyRoomFace };
                 if (isPortal)
                 {
                     batch.IsPortal = true;

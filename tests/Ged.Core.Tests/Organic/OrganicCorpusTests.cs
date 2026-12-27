@@ -23,8 +23,8 @@ namespace Ged.Core.Tests.Organic;
 /// 1/1024 m grid; (3) no duplicate horizontal coverage on either build; (4) the walkway along every tube: one
 /// floor at the expected height and 2 m of open space above it, ±0.9 m to each side, rising at most 45°;
 /// (5) determinism (byte-identical reruns; a stored SHA-256 on Windows, with a text dump of the level written
-/// on mismatch); (6) budget: ≤ 60 Lua→C# facade calls of the fixture's own, beyond loading the kit (the ≤ 2 s
-/// script time is a Perf gate).
+/// on mismatch); (6) budget: ≤ 60 Lua→C# facade calls of the fixture's own, beyond loading the kit, and at most 20 s
+/// of thread CPU time per run (the ≤ 2 s CPU-time budget is a Perf gate).
 /// </summary>
 public sealed class OrganicCorpusTests
 {
@@ -69,15 +69,30 @@ public sealed class OrganicCorpusTests
     [MemberData(nameof(DeepCases))]
     public void Fixture_Passes_Every_Gate_Deep(string fixture, int seed) => Gates(fixture, seed, golden: false);
 
-    /// <summary>Gate 6's wall-clock half: each fixture's script runs within 2 s (Perf: run serially on an idle machine).</summary>
+    /// <summary>
+    /// Gate 6's time half: each fixture's run takes at most 2 s of CPU time on its own thread (Perf: run serially). CPU
+    /// time, not wall time: a busy machine stretches the wall clock but not the run's own work, so this fails only when
+    /// the kit got slower. Falls back to the script's wall time where the platform cannot read thread CPU time.
+    /// </summary>
     [Theory]
     [Trait("Category", "Perf")]
     [MemberData(nameof(FastCases))]
     public void Fixture_Script_Runs_Within_Two_Seconds(string fixture, int seed)
     {
-        KitRun run = Run(Script(fixture, seed));
-        Assert.True(run.Result.ScriptTime <= TimeSpan.FromSeconds(2), $"{fixture} seed {seed}: script time {run.Result.ScriptTime.TotalMilliseconds:0} ms (budget 2 s)");
+        KitRun? run = null;
+        TimeSpan? cpu = ThreadCpuClock.Measure(() => run = Run(Script(fixture, seed)));
+        TimeSpan spent = cpu ?? run!.Result.ScriptTime;
+        Assert.True(spent <= PerfBudget, $"{fixture} seed {seed}: {(cpu is null ? "script" : "CPU")} time {spent.TotalMilliseconds:0} ms (budget {PerfBudget.TotalSeconds:0} s)");
     }
+
+    /// <summary>The Perf gate's per-run time budget (thread CPU time).</summary>
+    private static readonly TimeSpan PerfBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The everyday sanity bound on the same thread CPU time: ten times the Perf budget, so a run that became an order of
+    /// magnitude slower fails in every pass, while a loaded machine (which inflates wall time, not thread CPU time) never does.
+    /// </summary>
+    private static readonly TimeSpan SanityBudget = TimeSpan.FromSeconds(20);
 
     private static string Dir() =>
         Path.Combine(ScriptTestFixture.RepoRoot() ?? throw new InvalidOperationException("repo root not found"), "tests", "fixtures", "organic");
@@ -87,8 +102,11 @@ public sealed class OrganicCorpusTests
 
     private static void Gates(string fixture, int seed, bool golden)
     {
-        KitRun run = Run(Script(fixture, seed));
+        KitRun? first = null;
+        TimeSpan? cpu = ThreadCpuClock.Measure(() => first = Run(Script(fixture, seed)));
+        KitRun run = first!;
         string label = $"{fixture} seed {seed}";
+        Assert.True(cpu is null || cpu <= SanityBudget, $"{label}: the run took {cpu?.TotalSeconds:0.0} s of CPU time (sanity bound {SanityBudget.TotalSeconds:0} s; the Perf gate's budget is {PerfBudget.TotalSeconds:0} s)");
 
         // 6. Budget (calls; the wall-clock half is a Perf gate). The fixture's own calls are counted: the kit's fixed
         // cost of loading itself and its modules (measured on an empty script) grows with every module the kit ships

@@ -14,8 +14,8 @@ namespace Ged.Core.Scripting;
 /// </summary>
 public sealed partial class ScriptRef
 {
-    [ScriptDoc("Finds the camera of an eye-level screenshot in the current build (edge match, coarse to fine): {best = {pose, score}, poses = {...}, seconds}; out writes shot | render | edges.",
-        Example = "local l = ref.shot_locate{shot = \"s1.png\", fov = 90, out = \"loc1.png\"} print(l.best.x, l.best.z, l.best.yaw, l.best.score)", Since = 2)]
+    [ScriptDoc("Finds the camera of an eye-level screenshot in the build (edge match, eye height over floor players reach): {best = {pose, score}, poses, storeys, seconds}; out writes the check.",
+        Example = "local l = ref.shot_locate{shot = \"s1.png\", fov = 90, search = {floor = -11}, out = \"loc1.png\"} print(l.best.x, l.best.z, l.best.yaw, l.best.score)", Since = 2)]
     [ScriptOptions(nameof(ScriptOptionSets.RefShotLocate))]
     public Dictionary<string, object?> ShotLocate(ScriptArgs args)
     {
@@ -32,11 +32,13 @@ public sealed partial class ScriptRef
 
         (double, double, double, double)? box = null;
         double step = 1.5;
-        double? yawHint = null, floorY = null;
+        double? yawHint = null;
+        (double Low, double High)? floorBand = null;
+        bool reachable = true;
         double yawRange = 180;
         if (args.Table(Api, "search") is { } s)
         {
-            s.RejectUnknown(Api + ".search", "box", "step", "yaw", "floor");
+            s.RejectUnknown(Api + ".search", "box", "step", "yaw", "floor", "reachable");
             if (s.Table(Api, "box") is { } b)
             {
                 double[] v = Nums(Api, "search.box", b, 4);
@@ -55,7 +57,22 @@ public sealed partial class ScriptRef
                 (yawHint, yawRange) = (v[0], Math.Clamp(Math.Abs(v[1]), 1, 180));
             }
 
-            floorY = s.NumberOrNull(Api, "floor");
+            // The storey: floor = y (the floor the camera stands on, within 0.75 m) or {low, high} (a band of floor y).
+            if (s.Has("floor"))
+            {
+                if (s.Named["floor"] is ScriptArgs band)
+                {
+                    double[] v = Nums(Api, "search.floor", band, 2);
+                    floorBand = (Math.Min(v[0], v[1]), Math.Max(v[0], v[1]));
+                }
+                else
+                {
+                    double fy = s.NumberOrNull(Api, "floor") ?? throw new ScriptApiException($"{Api}: search.floor is a floor height y (m) or a band {{low, high}}.");
+                    floorBand = (fy - 0.75, fy + 0.75);
+                }
+            }
+
+            reachable = s.Bool(Api, "reachable", true);
         }
 
         double pitch = Math.Clamp(args.Number(Api, "pitch", 10), 0, 30);
@@ -64,30 +81,52 @@ public sealed partial class ScriptRef
         ShotScene scene = Scene(Api);
         List<ShotScene.Candidate> best;
         ShotScene.SearchStats stats;
+        bool reachUsed = false;
         using (_ctx.EnterHostOperation())
         {
-            (best, stats) = scene.Locate(shot, new ShotScene.SearchOptions(box, step, eye, fov, pitch, keep, yawHint, yawRange, floorY), _ctx.Cancellation);
+            Func<Vec3d, bool>? reach = reachable ? ReachableFloor(out reachUsed) : null;
+            (best, stats) = scene.Locate(shot, new ShotScene.SearchOptions(box, step, eye, fov, pitch, keep, yawHint, yawRange, floorBand, reach), _ctx.Cancellation);
         }
 
         if (best.Count == 0)
         {
-            throw new ScriptApiException($"{Api}: no walkable floor position to search{(box is null ? string.Empty : " in search.box")}.", "Build the level (ops.build()) or widen search.box / remove search.floor.");
+            throw new ScriptApiException($"{Api}: no walkable floor position to search{(box is null ? string.Empty : " in search.box")}{(floorBand is null ? string.Empty : " at search.floor")}.",
+                "Build the level (ops.build()) or widen search.box / search.floor" + (reachUsed ? " (search.reachable = false also searches floor no player reaches)." : "."));
         }
 
         var poses = best.Select(c => PoseTable(c.Pose, c.Score, c.Floor)).ToArray();
+        var storeys = (stats.Storeys ?? Array.Empty<ShotScene.Candidate>()).Select(c => PoseTable(c.Pose, c.Score, c.Floor)).ToArray();
         var t = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["best"] = poses[0],
             ["poses"] = poses,
+            ["storeys"] = storeys,
             ["positions"] = stats.Positions,
             ["refined"] = stats.Refined,
             ["seconds"] = Math.Round(stats.Seconds, 2),
             ["geometry"] = fresh.State,
-            ["read"] = "score is the edge correlation (-1..1): above ~0.35 is a usable match; compare the top poses' scores and check out's render panel by eye.",
+            ["reachable"] = reachUsed,
+            ["read"] = "score is the edge correlation (-1..1): above ~0.35 is a usable match; compare the top poses' scores and check out's render panel by eye. storeys: the best pose on each floor height searched; when two are close, give search.floor.",
         };
+        var notes = new List<string>();
         if (stats.Note.Length > 0)
         {
-            t["note"] = stats.Note;
+            notes.Add(stats.Note);
+        }
+
+        if (reachUsed && stats.Unreached > 0)
+        {
+            notes.Add($"{stats.Unreached} floor positions no player reaches from the spawns (roofs, ledges, prop tops) were left out (search.reachable = false searches them).");
+        }
+
+        if (storeys.Length > 1 && stats.Storeys![0].Score - stats.Storeys[1].Score < 0.05)
+        {
+            notes.Add(FormattableString.Invariant($"Two storeys match about as well (floor {stats.Storeys[0].Floor:0.##} scores {stats.Storeys[0].Score:0.###}, floor {stats.Storeys[1].Floor:0.##} scores {stats.Storeys[1].Score:0.###}): give search.floor = the storey the shot was taken on."));
+        }
+
+        if (notes.Count > 0)
+        {
+            t["note"] = string.Join(" ", notes);
         }
 
         if (Out(Api, args, required: false) is { } o)
@@ -187,9 +226,14 @@ public sealed partial class ScriptRef
         ShotPose pose = Pose(Api, args, scene, args.Number(Api, "eye", 1.7));
         string outPath = Out(Api, args, required: true)!;
         ShotPanels.Result p;
+        Dictionary<string, object?>? exposure = null;
         using (_ctx.EnterHostOperation())
         {
-            p = Panels(Api, shot, pose, scene, args.Int(Api, "panel", 360), args.Bool(Api, "edges", false), args.String(Api, "mode", "lit")!);
+            p = Panels(Api, shot, pose, scene, args.Int(Api, "panel", 360), args.Bool(Api, "edges", false), args.String(Api, "mode", "lit")!, out byte[]? render, out int pw, out int ph);
+            if (render is not null && p.Render == "lit")
+            {
+                exposure = ExposureTable(Exposure(shot, render, pose, scene, pw, ph));
+            }
         }
 
         Write(Api, outPath, p.Png);
@@ -199,11 +243,77 @@ public sealed partial class ScriptRef
             ["offset_px"] = new[] { p.OffsetX, p.OffsetY },
             ["pose"] = PoseTable(pose, p.Score, scene.FloorBelow(pose.X, pose.Y, pose.Z) ?? pose.Y - 1.7),
             ["render"] = p.Render,
+            ["exposure"] = exposure,
             ["path"] = outPath,
             ["geometry"] = fresh.State,
-            ["read"] = "offset_px: the build's edges sit this many shot pixels right/down of the shot's (positive y = the build reads lower: raise the geometry or lower the eye). Score above ~0.35 = shapes line up.",
+            ["read"] = "offset_px: the build's edges sit this many shot pixels right/down of the shot's (positive y = the build reads lower: raise the geometry or lower the eye). Score above ~0.35 = shapes line up. exposure (lit renders): the build's floor / wall / ceiling / open-sky luminance against the shot's, in stops; drive exposure.error down.",
         };
     }
+
+    [ScriptDoc("Compares a lit render of the build from a pose with the shot, band by band (floor, wall, ceiling, open sky) in stops: {error, stops, bands, advice}; drive error down.",
+        Example = "local e = ref.shot_exposure{shot = \"s1.png\", pose = p} print(e.error, e.advice)", Since = 2)]
+    [ScriptOptions(nameof(ScriptOptionSets.RefShotExposure))]
+    public Dictionary<string, object?> ShotExposure(ScriptArgs args)
+    {
+        const string Api = "ref.shot_exposure";
+        args = Need(Api, args);
+        args.RejectUnknown(ScriptOptionSets.RefShotExposure);
+        RefImage shot = ShotImage(Api, args);
+        GeometryFreshness fresh = FreshGeometry(Api, args);
+        ShotScene scene = Scene(Api);
+        ShotPose pose = Pose(Api, args, scene, args.Number(Api, "eye", 1.7));
+        string? outPath = Out(Api, args, required: false);
+        Dictionary<string, object?> t;
+        double score;
+        using (_ctx.EnterHostOperation())
+        {
+            ShotPanels.Result p = Panels(Api, shot, pose, scene, args.Int(Api, "panel", 240), false, "lit", out byte[]? render, out int pw, out int ph);
+            score = p.Score;
+            if (render is null || p.Render != "lit")
+            {
+                throw new ScriptApiException($"{Api}: no lit render of the build is available ({p.Render}).",
+                    "Run with the game renderer (glacier-cli, or the editor) and bake the lighting first (ops.light()).");
+            }
+
+            t = ExposureTable(Exposure(shot, render, pose, scene, pw, ph));
+            if (outPath is not null)
+            {
+                Write(Api, outPath, p.Png);
+                t["path"] = outPath;
+            }
+        }
+
+        t["pose"] = PoseTable(pose, score, scene.FloorBelow(pose.X, pose.Y, pose.Z) ?? pose.Y - 1.7);
+        t["geometry"] = fresh.State;
+        return t;
+    }
+
+    private static Analysis.Recreation.ShotExposure.Result Exposure(RefImage shot, byte[] render, ShotPose pose, ShotScene scene, int pw, int ph)
+    {
+        byte[] s = ShotPanels.Scale(shot.Rgba, shot.Width, shot.Height, pw, ph);
+        ShotScene.View v = scene.Perspective(pose, pw, ph);
+        return Analysis.Recreation.ShotExposure.Compare(s, render, pw, ph, i =>
+            float.IsPositiveInfinity(v.Depth[i]) || v.Sky[i] ? 3 : v.Ny[i] >= 0.7f ? 0 : v.Ny[i] <= -0.7f ? 2 : 1);
+    }
+
+    private static Dictionary<string, object?> ExposureTable(Analysis.Recreation.ShotExposure.Result r) => new(StringComparer.Ordinal)
+    {
+        ["error"] = r.Error,
+        ["stops"] = r.Stops,
+        ["shot_mean"] = r.ShotMean,
+        ["build_mean"] = r.BuildMean,
+        ["shot_contrast"] = r.ShotContrast,
+        ["build_contrast"] = r.BuildContrast,
+        ["bands"] = r.Bands.Select(b => (object?)new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["name"] = b.Name,
+            ["share"] = b.Share,
+            ["shot"] = b.Shot,
+            ["build"] = b.Build,
+            ["stops"] = b.Stops,
+        }).ToArray(),
+        ["advice"] = r.Advice,
+    };
 
     // ---- shot plumbing ----------------------------------------------------------------------------------------
 
@@ -214,6 +324,53 @@ public sealed partial class ScriptRef
     {
         double fov = args.Number(api, "fov", 90);
         return fov is < 20 or > 150 ? throw new ScriptApiException($"{api}: fov (horizontal, degrees) must be 20 to 150 (got {ScriptArgs.Format(fov)}).") : fov;
+    }
+
+    /// <summary>
+    /// Floor a player stands on: the walkable floor reached on foot from the level's respawns, Player Start, items and
+    /// nav points (steps and jumps up to 1.5 m, falls up to 6 m), not roofs, rock ledges or prop tops only a climb
+    /// reaches. Null (every walkable top) when the level has no stand points or none lands on floor.
+    /// </summary>
+    private Func<Vec3d, bool>? ReachableFloor(out bool used)
+    {
+        used = false;
+        List<Vec3d> stands = RecreationFloor.StandPoints(_ctx.Document.Rfl);
+        if (stands.Count == 0 || SpatialLevel.StoredGeometry(_ctx.Document.Rfl) is not { } geo)
+        {
+            return null;
+        }
+
+        // One measurement per build and set of stand points (a script locating every shot measures once).
+        string key = string.Join(";", stands.Select(s => FormattableString.Invariant($"{s.X:0.##},{s.Y:0.##},{s.Z:0.##}")));
+        if (_reach is { } cached && ReferenceEquals(cached.Geo, geo) && cached.Key == key)
+        {
+            used = cached.Kept is not null;
+            return cached.Kept is null ? null : Reach(cached.Kept);
+        }
+
+        RecreationFloor floor = RecreationFloor.Measure(geo, TerrainGround.Of(_ctx.Document.Rfl), _ctx.Cancellation);
+        RecreationFloor? kept = floor.Reachable(stands, oneWay: true, RecreationFloor.MaxFall, RecreationFloor.KillDepth) is { } r && !r.Kept.IsEmpty ? r.Kept : null;
+        _reach = (geo, key, kept);
+        used = kept is not null;
+        return kept is null ? null : Reach(kept);
+    }
+
+    private (Model.Geometry Geo, string Key, RecreationFloor? Kept)? _reach;
+
+    private static Func<Vec3d, bool> Reach(RecreationFloor kept)
+    {
+        return p =>
+        {
+            foreach (FloorPoint f in kept.In(kept.Cell(p.X, p.Z)))
+            {
+                if (Math.Abs(f.Y - p.Y) <= 0.35)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        };
     }
 
     private ShotScene Scene(string api)
@@ -271,7 +428,10 @@ public sealed partial class ScriptRef
 
     private static double R3(double v) => Math.Round(v, 3);
 
-    private ShotPanels.Result Panels(string api, RefImage shot, ShotPose pose, ShotScene scene, int panelH, bool edges, string mode)
+    private ShotPanels.Result Panels(string api, RefImage shot, ShotPose pose, ShotScene scene, int panelH, bool edges, string mode) =>
+        Panels(api, shot, pose, scene, panelH, edges, mode, out _, out _, out _);
+
+    private ShotPanels.Result Panels(string api, RefImage shot, ShotPose pose, ShotScene scene, int panelH, bool edges, string mode, out byte[]? rendered, out int pw, out int ph)
     {
         if (panelH is < 64 or > 1080)
         {
@@ -304,6 +464,9 @@ public sealed partial class ScriptRef
             how = "shaded (no game renderer in this host)";
         }
 
+        rendered = render;
+        pw = panelW;
+        ph = panelH;
         return ShotPanels.Compose(shot, pose, scene, panelW, panelH, render, how, edges);
     }
 }
@@ -445,7 +608,7 @@ public static partial class ScriptOptionSets
         new("shot", "string", null, ShotDoc),
         new("fov", "number", "90", "The shot's horizontal field of view in degrees (RF's default view is 90)."),
         new("eye", "number", "1.7", "Camera height above the floor it stands on (m)."),
-        new("search", "{box?, step?, yaw?, floor?}", "whole floor, 1.5 m", "box = {x0, z0, x1, z1}; step = position spacing (m); yaw = {heading, +-range}; floor = only floors within 0.75 m of this y."),
+        new("search", "{box?, step?, yaw?, floor?, reachable?}", "reachable floor, 1.5 m", "box = {x0, z0, x1, z1}; step = position spacing (m); yaw = {heading, +-range}; floor = the storey: a floor y (within 0.75 m) or {low, high}; reachable = false also searches floor no player reaches (roofs, ledges, prop tops)."),
         new("pitch", "number", "10", "Largest |pitch| searched (degrees); 0 = level camera."),
         new("keep", "number", "3", "How many distinct poses to return (1-6)."),
         new("out", "string", "none", "Write shot | build render | edge overlay (.png) for the best pose."),
@@ -472,5 +635,14 @@ public static partial class ScriptOptionSets
         new("panel", "number", "360", "Panel height in pixels (width follows the shot's aspect)."),
         new("edges", "boolean", "false", "Add a third panel: shot edges red, build edges cyan, both yellow."),
         new("mode", "string", "\"lit\"", "lit | textured (the game renderer; grey ray-cast shading where none) | shaded."),
+        new("build", "string", "\"none\"", "\"sealed\" runs ops.build() first."));
+
+    public static readonly ScriptOptionSet RefShotExposure = new("ref.shot_exposure",
+        new("shot", "string", null, ShotDoc),
+        new("pose", "table", null, PoseDoc),
+        new("out", "string", "none", "Also write the shot | lit build side by side (.png)."),
+        new("fov", "number", "pose.fov or 90", "Horizontal field of view override (degrees)."),
+        new("eye", "number", "1.7", "Eye height over the floor when pose.y is not given."),
+        new("panel", "number", "240", "Height in pixels both pictures are compared at."),
         new("build", "string", "\"none\"", "\"sealed\" runs ops.build() first."));
 }

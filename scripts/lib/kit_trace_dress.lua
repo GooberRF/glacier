@@ -122,19 +122,70 @@ local function stream(seed)
   end
 end
 
+-- The sky a dressing asks for: a ref.match_sky result, a table of ref.match_sky options ({shot =, crop =, ...}), a
+-- screenshot to match (a .png/.jpg/.bmp/.tga name that is not a texture), or a stock sky texture name. Returns
+-- {textures = {...}, fog_color = {r, g, b} or nil, name}.
+local function sky_of(api, sky)
+  if type(sky) == "table" and type(sky.best) == "table" then
+    return { textures = sky.best.textures or { sky.best.texture }, fog_color = sky.fog_color, name = sky.best.name }
+  end
+  if type(sky) == "table" and sky.shot ~= nil then return sky_of(api, ref.match_sky(sky)) end
+  if type(sky) ~= "string" or sky == "" then
+    fail(api, "'sky' must be a ref.match_sky result, a screenshot to match, or a sky texture name.")
+  end
+  local lower = sky:lower()
+  if lower:match("%.png$") or lower:match("%.jpe?g$") or lower:match("%.bmp$") then return sky_of(api, ref.match_sky{ shot = sky }) end
+  return { textures = { sky }, name = sky }
+end
+
+-- Puts a sky's textures on the level's sky rooms (the air brushes around each Sky Room effect: the main texture on the
+-- walls and floor, a "top" texture of the set on the ceiling when it has one) and on every show-sky face (unseen in
+-- the game, which draws the sky room there; it reads as the sky in the editor). Returns the faces retextured.
+local function apply_sky(s)
+  local main, top = s.textures[1], nil
+  for _, tx in ipairs(s.textures) do if tx:lower():find("top", 1, true) then top = tx end end
+  local n = 0
+  for _, e in ipairs(level.objects_of("room_effect")) do
+    if tostring(e:get("type")) == "Sky Room" then
+      local p = e.pos
+      local q = level.brushes_in{ min = { p.x - 0.1, p.y - 0.1, p.z - 0.1 }, max = { p.x + 0.1, p.y + 0.1, p.z + 0.1 } }
+      for _, b in ipairs(q.brushes) do
+        if b.air and b:contains(p.x, p.y, p.z) then
+          for _, f in ipairs(b.faces) do
+            f:set_texture((top ~= nil and f.normal.y > 0.7) and top or main) -- an air box's faces point out: +Y is its ceiling
+            -- one whole image per face, as the stock sky rooms map their panoramas (tiled at the kit's density, a small
+            -- box shows only the dark foot of a dusk or city skyline)
+            f:fit()
+            n = n + 1
+          end
+        end
+      end
+    end
+  end
+  for _, b in ipairs(level.brushes) do
+    if b.air then
+      for _, f in ipairs(b:faces_facing("up")) do
+        if f.show_sky then f:set_texture(main) n = n + 1 end
+      end
+    end
+  end
+  return n
+end
+
 local REGION_KEYS = { "floor", "wall", "ceiling", "trim", "texture", "lighting", "light", "theme", "style", "details", "props", "density", "seed", "uv" }
 local DETAIL_KEYS = { "railings", "frames", "pillars", "beams", "pipes", "machinery" }
 
----@kit kit.dress_trace{trace, regions, ambient?, fog?, uv?, name?} → dressing — Themes a kit.trace build from its reference shots without moving a wall or floor: per region its textures by role (ref.match_textures picks), lights in the shot's colours (ref.shot_lighting), structural detail (pilasters, beams, pipes, deck railings, opening frames, machinery) and props (a kit.dress theme or stock clutter with counts). Detail brushes and objects only, so the level stays sealed. Returns {name, regions = {name = {textured, lights, accents, details, props, dress}}, lights, objects, brushes, warnings}.
+---@kit kit.dress_trace{trace, regions, ambient?, fog?, sky?, uv?, name?} → dressing — Themes a kit.trace build from its reference shots without moving a wall or floor: per region its textures by role (ref.match_textures picks), lights in the shot's colours (ref.shot_lighting), structural detail (pilasters, beams, pipes, deck railings, opening frames, machinery) and props (a kit.dress theme or stock clutter with counts). Detail brushes and objects only, so the level stays sealed. Returns {name, regions = {name = {textured, lights, accents, details, props, dress}}, lights, objects, brushes, warnings}.
 ---@opt trace: record — Required: the record kit.trace{...} returned (built).
----@opt regions: table — Required: {region_name = {floor?, wall?, ceiling?, trim? (textures), texture? (all roles), lighting? (a ref.shot_lighting result), light? {color?, intensity?, fixture?, spacing?, accents?} (a region gets lights and fixtures only when it gives lighting or light), theme? (kit.dress theme for props and fixtures), style? (detail style family), details? {railings, frames, pillars, beams, pipes, machinery}, props? ("theme" or {{class, count}}), density?, seed?, uv? (ppm)}}; "*" applies to every region not listed.
+---@opt regions: table — Required: {region_name = {floor?, wall?, ceiling?, trim? (textures), texture? (all roles), lighting? (a ref.shot_lighting result), light? {color?, intensity?, fixture?, spacing?, accents?} or false (a region gets lights and fixtures only when it gives lighting or a light table asking for them; light = {fixture = false} alone asks for none, light = false turns lights and accents off), theme? (kit.dress theme for props and fixtures), style? (detail style family), details? {railings, frames, pillars, beams, pipes, machinery}, props? ("theme" or {{class, count}}), density?, seed?, uv? (ppm)}}; "*" applies to every region not listed.
 ---@opt ambient: {r, g, b}|table = unchanged — The level ambient colour, or a ref.shot_lighting result (its ambient_color).
 ---@opt fog: {r, g, b}|table = unchanged — The level fog colour, or a ref.shot_lighting result (its fog_color).
+---@opt sky: table|string = unchanged — The sky to match: a ref.match_sky result, its options ({shot =, crop =} or {shot =, pose =}), a screenshot showing the sky, or a stock sky texture name. Its textures go on the level's sky rooms and show-sky faces, and (without fog) the shot's sky colour on the fog colour.
 ---@opt uv: number = 64 — Texel density (pixels per metre) for level.uv_align on the retextured brushes (RED's stock 256 px per 4 m); a region's uv wins.
 ---@opt name: string = dress_trace<n> — Names the dressing (tags, light names).
 function kit.dress_trace(t)
   local api = "kit.dress_trace"
-  check_keys(api, t, { "trace", "regions", "ambient", "fog", "uv", "name" })
+  check_keys(api, t, { "trace", "regions", "ambient", "fog", "sky", "uv", "name" })
   local G, openings, tname = trace_regions(api, t.trace)
   if type(t.regions) ~= "table" then fail(api, "'regions' must map region names to their look {floor =, wall =, lighting =, ...}.") end
   for rname, spec in pairs(t.regions) do
@@ -146,7 +197,7 @@ function kit.dress_trace(t)
     end
     check_keys(api .. ".regions." .. rname, spec, REGION_KEYS)
     if spec.details ~= nil then check_keys(api .. ".regions." .. rname .. ".details", spec.details, DETAIL_KEYS) end
-    if spec.light ~= nil then check_keys(api .. ".regions." .. rname .. ".light", spec.light, { "color", "intensity", "fixture", "spacing", "accents" }) end
+    if spec.light ~= nil and spec.light ~= false then check_keys(api .. ".regions." .. rname .. ".light", spec.light, { "color", "intensity", "fixture", "spacing", "accents" }) end
   end
   local name = t.name or (tname .. "_dress")
   local base_ppm = t.uv ~= nil and positive(api, "uv", t.uv) or 64
@@ -162,6 +213,15 @@ function kit.dress_trace(t)
     if type(fog) == "table" and fog.fog_color ~= nil then fog = fog.fog_color end
     fog = color3(api, "fog", fog)
     if fog then try(report, "fog", function() level.props:set("fog_color", fog) end) end
+    if t.sky ~= nil then
+      local s = try(report, "sky", function() return sky_of(api, t.sky) end)
+      if s then
+        report.sky = { name = s.name, textures = s.textures, faces = try(report, "sky", function() return apply_sky(s) end) or 0 }
+        if fog == nil and s.fog_color then
+          try(report, "fog", function() level.props:set("fog_color", color3(api, "sky.fog_color", s.fog_color)) end)
+        end
+      end
+    end
 
     local order = {}
     for n in pairs(G) do order[#order + 1] = n end
@@ -175,14 +235,21 @@ function kit.dress_trace(t)
         local seed = spec.seed or 1
         local style = spec.style or spec.theme or "industrial"
         local L = spec.lighting
-        local light = spec.light or {}
+        local no_lights = spec.light == false
+        if no_lights then L = nil end
+        local light = (not no_lights and spec.light) or {}
 
         -- 1. Textures by role, then mapper UVs.
         local tex = { floor = spec.floor or spec.texture, wall = spec.wall or spec.texture, ceiling = spec.ceiling or spec.texture, trim = spec.trim or spec.wall or spec.texture }
         local touched = {}
         local function paint(f, role)
           local tx = tex[role]
-          if tx ~= nil and not f.show_sky and not f.is_portal and f.texture ~= tx then f:set_texture(tx) rep.textured = rep.textured + 1 end
+          -- Invisible collision helpers (a flight's collision ramp over its steps) stay invisible: painted, the ramp
+          -- would hide the steps under a visible slope that reads, and plays, as a ramp.
+          if tx ~= nil and not f.show_sky and not f.is_portal and f.texture ~= tx
+            and not tostring(f.texture or ""):lower():find("invisible", 1, true) then
+            f:set_texture(tx) rep.textured = rep.textured + 1
+          end
         end
         for _, b in ipairs(g.airs) do
           for _, f in ipairs(b.faces) do
@@ -235,9 +302,13 @@ function kit.dress_trace(t)
         end
         -- Lights follow the region's lighting plan: a region given only textures (or details, or props) keeps the lights it has.
         -- A region that already holds lights (the script's own, a plan's, an earlier kit.light_room) keeps them: the
-        -- dresser's key lights would stack on top and wash the floor out. An explicit light = {...} still adds them.
+        -- dresser's key lights would stack on top and wash the floor out. An explicit light = {...} that asks for lights
+        -- (a colour, intensity or spacing, or fixtures left on) still adds them; light = {fixture = false} on its own only
+        -- turns fixtures off and asks for no lights, and light = false turns the region's dresser lights and accents off.
+        local wants_lights = L ~= nil
+          or (type(spec.light) == "table" and (light.fixture ~= false or light.color ~= nil or light.intensity ~= nil or light.spacing ~= nil))
         local held = 0
-        if spec.light == nil then
+        if spec.light == nil and wants_lights then
           -- (the lights this dressing placed in the regions before this one do not count: region boxes overlap)
           local mine = {}
           for _, l in ipairs(report.lights) do mine[l.uid] = true end
@@ -251,7 +322,7 @@ function kit.dress_trace(t)
             log.info(api .. ": '" .. rname .. "' already holds " .. held .. " light(s), so it gets no key lights (give light = {...} to add them anyway).")
           end
         end
-        if (spec.light ~= nil or L ~= nil) and held == 0 then
+        if wants_lights and held == 0 then
           for k, rec in ipairs(recs) do
             local lights = try(report, rname .. " lights", function()
               return kit.light_room{ room = rec, color = color, theme = spec.theme, fixture = light.fixture, spacing = light.spacing,
@@ -270,6 +341,13 @@ function kit.dress_trace(t)
                 if inten ~= nil then try(report, rname .. " intensity", function() l:set("on_intensity", inten) end) end
                 report.lights[#report.lights + 1] = l
                 rep.lights = rep.lights + 1
+              end
+            end
+            -- Outdoors each fixture also has its short glow light: a given intensity sets those too, so a dim outdoor
+            -- region is dim all through (left alone they would stay at full intensity under the dimmed key lights).
+            if inten ~= nil then
+              for _, gl in ipairs((lights and lights.glows) or {}) do
+                try(report, rname .. " intensity", function() gl:set("on_intensity", inten) end)
               end
             end
             for _, f in ipairs((lights and lights.fixtures) or {}) do

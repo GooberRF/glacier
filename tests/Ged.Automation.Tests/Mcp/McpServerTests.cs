@@ -65,7 +65,7 @@ public sealed class McpServerTests
         }
 
         string payload = listed.ToJsonString();
-        Assert.True(payload.Length <= 36 * 1024, $"tools/list is {payload.Length} characters (limit 36 KB).");
+        Assert.True(payload.Length <= 40 * 1024, $"tools/list is {payload.Length} characters (limit 40 KB).");
 
         foreach (ToolSpec spec in ToolCatalog.All)
         {
@@ -132,6 +132,7 @@ public sealed class McpServerTests
         ("list_classes", _ => new { kind = "Event" }),
         ("describe_class", _ => new { kind = "Event", @class = "Message" }),
         ("list_textures", _ => new { filter = "rock" }),
+        ("refresh_assets", _ => null),
         ("new_level", _ => null),
         ("open_level", _ => new { path = level }),
         ("level_summary", _ => new { detail = "brief" }),
@@ -163,6 +164,8 @@ public sealed class McpServerTests
             @out = Path.Combine(s.Scratch, "modules"),
         }),
         ("module_library", s => new { library = Path.Combine(s.Scratch, "modules"), category = "pilaster" }),
+        ("dependencies", _ => new { kind = "texture" }),
+        ("package_level", _ => null),
         ("save_level", _ => null),
     };
 
@@ -189,7 +192,8 @@ public sealed class McpServerTests
     [Trait("Category", "Mcp")]
     public async Task Every_Tool_Runs_Once_With_Minimal_Arguments()
     {
-        await using McpTestSession s = await McpTestSession.StartAsync();
+        using var install = new TempDir(); // package_level needs a mounted install, an empty one will do
+        await using McpTestSession s = await McpTestSession.StartAsync(new McpLaunchOptions { RfDir = install.Path });
         string level = s.WriteRoomLevel();
         List<(string Tool, Func<McpTestSession, object?> Args)> plan = EveryToolPlan(level);
         Assert.Equal(ToolCatalog.All.Select(t => t.Name).OrderBy(n => n), plan.Select(p => p.Tool).OrderBy(n => n));
@@ -281,7 +285,7 @@ public sealed class McpServerTests
             ("checkpoint", new { name = "c" }), ("diff_since", new { checkpoint = "c" }), ("check_holes", null), ("lint", null),
             ("list_classes", new { kind = "Event" }), ("describe_class", new { kind = "Light" }), ("list_textures", null), ("api_reference", null),
             ("norms", null), ("compare_to_norms", null), ("spatial_query", new { op = "point_info", p = new[] { 0.0, 1, 0 } }), ("grade_level", null),
-            ("module_library", null),
+            ("module_library", null), ("dependencies", null), ("refresh_assets", null),
         };
         Assert.Equal(
             ToolCatalog.All.Where(t => t.Safety == ToolSafety.Read && !t.ReturnsImage).Select(t => t.Name).OrderBy(n => n),

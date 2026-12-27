@@ -55,6 +55,10 @@ local P_MED = { "isle", "garden", "mast", "outpost", "deck", "plaza" }
 local P_SMALL = { "outpost", "mast", "garden", "isle" }
 
 local function snapv(v, k) return math.floor(v * k + 0.5) / k end
+-- A zone's floor offset from its storey: none. A zone half a metre up would meet its neighbours through doorways with a
+-- 0.5 m step on a path that should be flat (a route ledge the audit and the grader flag), and a whole metre up its joins
+-- grow openings into walls and props off their floors; height changes come from storeys, galleries, stairs and ramps.
+local SILL = 0
 local function dir_of(yaw) local r = math.rad(yaw) return math.sin(r), math.cos(r) end
 local function signed(a) a = a % 360 if a > 180 then a = a - 360 end return a end
 local function split_level(z) return z.archetype == "tower" or z.archetype == "terrace" end
@@ -1626,7 +1630,7 @@ local function compose_ctf(G, rng)
   C.xmax_zone, C.xmax_link = -1.25, -0.65
   local function red(pool, storey, lane, role, wgt, variant)
     local arch = pick_arch(rng, pool, used)
-    local z = new_zone(C, arch, { role = role, team = "red", storey = storey, y = storey * step + ((storey ~= 0 and rng.chance(0.35)) and 0.5 or 0),
+    local z = new_zone(C, arch, { role = role, team = "red", storey = storey, y = storey * step + ((storey ~= 0 and rng.chance(0.35)) and SILL or 0),
       size = size_for(LA[arch], mean * wgt, rng.range(0.75, 1.35), taken), params = { split = rng.pick(SIDES) },
       palette = { theme = themes[(math.abs(storey) % #themes) + 1], variant = variant or (1 + (lane or 1)), team = "red" } })
     z.lane = lane

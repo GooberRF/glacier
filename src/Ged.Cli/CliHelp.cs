@@ -217,7 +217,9 @@ internal static class CliHelp
               that still fail it; flat-sided (prism) rock; and areas dressed far below the corpus
               norms. Every finding has a position, a UID where there is one (uids lists every brush
               involved, e.g. a bridge's deck or the brushes behind flat rock), and a fix. With an RF
-              install (--rf-dir or GED_RF_DIR) objects are tested with their real mesh bounds. The
+              install (--rf-dir or GED_RF_DIR) objects are tested with their real mesh bounds. A
+              detail piece held at both ends along its own axis (a rail between posts, a girder
+              between ribs) is supported; a sloped piece is measured along its length. The
               measurement has no time limit, so the same level gives the same findings on any machine;
               a check that could not run is listed under "skipped" and the report is not clean.
               Exit code 0 when clean, 1 with findings.
@@ -239,6 +241,7 @@ internal static class CliHelp
               a private preview build.
             """,
         ["modules"] = """
+            glacier-cli modules harvest --stock [--rf-dir <dir>] [--out <dir>] [--jobs <n>]
             glacier-cli modules harvest [--sources <file.json>] [--root <dir>] [--out <dir>] [--group <name>]
                                         [--rf-dir <dir> | --no-install] [--jobs <n>]
             glacier-cli modules harvest <level.rfl | pack.vpp> --group <name> --out <dir>
@@ -263,6 +266,11 @@ internal static class CliHelp
                         install (--rf-dir, GED_RF_DIR, research/rf-dirs.txt) tells stock textures
                         from custom ones; --group harvests one manifest group (or names the group
                         of a single level or packfile); --jobs sets the parallel workers.
+                        --stock harvests the install's stock level packfiles (levels1.vpp,
+                        levels2.vpp, levels3.vpp, levelsm.vpp; the install from --rf-dir, GED_RF_DIR or
+                        research/rf-dirs.txt) into group stock, written to --out, else the
+                        GED_MODULE_LIBRARY folder, else library/modules beside glacier-cli. About a
+                        minute.
               list      modules matching the filters, best score first (default 50; --limit).
                         --attach here is the attachment filter: wall, corner, floor, ceiling,
                         column, span, edge, opening or free.
@@ -314,6 +322,11 @@ internal static class CliHelp
                                   highest floor at or below the camera point, keeping the pitch)
               Framing (plan / ortho / iso; default: the whole level, or the plan's storey):
                 --region minx,miny,minz,maxx,maxy,maxz | --room <index> | --uid <uid>
+                --margin <f>      space added round the framing on each side, as a fraction of its
+                                  size (plan / ortho views). Default: 0 for --region (the image
+                                  frames exactly the region), 0.05 otherwise. The output's framing
+                                  line (--json: imageWorld, origin, worldPerPixel, margin) gives
+                                  the exact world box the image covers.
               Options:
                 --mode lit|textured|lightmaps|rooms|wireframe|seethrough|heights
                                   default lit (lightmaps; falls back to textures, then room
@@ -322,6 +335,8 @@ internal static class CliHelp
                                   height alone, every other surface grey, with the heights symbols
                                   and legend unless --overlays says otherwise: a clean image for
                                   Lua ref.heights to decode
+                --range min,max   heights: fix the colour bar's ends (metres) instead of taking
+                                  them from the reachable floor, e.g. a reference picture's legend
                 --size WxH        image size (default 1024x1024, at most 4096 per side)
                 --overlays <list> any of grid,scale,objects,labels,links,holes,legend,heights, or
                                   none (default for --plan: grid,scale,objects,labels,links,legend;
@@ -329,8 +344,12 @@ internal static class CliHelp
                                   unless nolegend is listed. holes runs a sealed leak check.
                                   icons / noicons in the list work like --icons / --no-icons.
                                   heights (--plan and --view top) marks how floors change height:
-                                  walkable floor tinted by height over the texture (colour bar in
-                                  the legend, blue low to red high), ramps and slopes with contour
+                                  the walkable floor players reach from the spawns (steps up to
+                                  0.6 m, slopes, falls, lifts; never through walls or glass) tinted
+                                  by height over the texture (colour bar in the legend, blue low to
+                                  red high: the reachable floor within 8 m of the spawns' heights);
+                                  floor out of reach is grey, and the top view shows the floor
+                                  under hanging rock or a roof; ramps and slopes with contour
                                   lines, white uphill chevrons and "y0 -> y1 m", stairs with tread
                                   lines, an uphill arrow and "y0 -> y1 m", drop edges (more than a
                                   0.6 m step, no ramp or stairs) as a heavy violet line with ticks
@@ -351,9 +370,9 @@ internal static class CliHelp
               The level's sky room (its skybox) is never framed or drawn as part of the level; a
               camera view shows it through show-sky faces as the game does (drawn from the sky
               room's centre; a flat sky colour when the level has none). Orthographic views without
-              --size take the framed geometry's proportions (a plan of a region: the part of it with
-              geometry in the slice); --view iso frames the drawn geometry (with --region: only the
-              region, the rest cut away).
+              --size take the framed box's proportions (a region: the region itself, plans too);
+              --view iso frames the drawn geometry (with --region: only the region, the rest cut
+              away).
               Plan view: +X is image right and +Z is image up. Overlay glyphs: player start (green),
               MP spawns (red / blue / purple = both teams / white = any), items (yellow diamonds),
               triggers (cyan squares + extent), events (orange triangles), keyframes and movers
@@ -429,7 +448,8 @@ internal static class CliHelp
               graph, sightlines, cover, cells, area_report, spawn_report, item_report, locations,
               setpieces (bridge spans, landmark heights, atria, largest spaces), purpose (bridges
               and flights that serve no route, route ledges, area ways out, misplaced rocks, orphan
-              cover, hidden landmarks) (they measure the level once: a few seconds). Points are x,y,z; --region is 6 numbers.
+              cover, hidden landmarks) (they measure the level once: a few seconds), lighting (the baked
+              lightmaps' floor / wall / ceiling luminance and ratios per room). Points are x,y,z; --region is 6 numbers.
               Every result reports the geometry's freshness (built / preview / stale, and what was
               measured). Use --json.
             """,
@@ -446,9 +466,34 @@ internal static class CliHelp
               and the set pieces (bridge span, landmark and atrium heights). The verdict is data
               (exit 0); --fail-on review|fail exits 6 when the verdict is at least that bad.
             """,
+        ["dependencies"] = """
+            glacier-cli dependencies <level.rfl> [--kind <kind>] [--status stock|custom|missing] [--limit <n>]
+              Lists every asset the level references, missing ones first: its kind, whether every player
+              has it (stock: the retail packfiles and alpinefaction.vpp), whether players need it with
+              the level (custom) or no mounted folder or packfile has it (missing), the file or packfile
+              it comes from, and how many places use it. --kind takes texture, mesh, sound or animation,
+              or one exact kind such as faceTexture. Needs a Red Faction install (--rf-dir).
+            """,
+        ["refresh-assets"] = """
+            glacier-cli refresh-assets --attach
+              Makes the running editor re-read the install's loose asset folders, so a texture or mesh
+              added to user_maps since it started can be used, and prints how many files appeared and
+              disappeared. Without --attach there is nothing to refresh: every command reads them afresh.
+            """,
+        ["package"] = """
+            glacier-cli package <level.rfl> [--out <path.vpp>] [--exclude <a,b>] [--dry-run] [--allow-destructive]
+              Packs the level and the custom files it references into a level packfile: <level>.vpp
+              beside the level, or --out. Game files are left out. Unsaved changes, and missing or stale
+              geometry, are saved first with the rules of 'save'. The report lists the packed files, the
+              files left out with the reason, and any packfile beside the level that is now out of date.
+              --dry-run writes nothing and lists the same files. Replacing a packfile other than the
+              level's own needs --allow-destructive. Inside the Red Faction install only user_maps may
+              receive packfiles. Needs a Red Faction install (--rf-dir).
+            """,
         ["mcp"] = """
-            glacier-cli mcp [--attach | --headless] [--read-only] [--allow-destructive] [--allow-write <dir>]…
-                            [--scratch <dir>] [--tools <a,b>] [--deny-tools <a,b>] [--max-image <px>]
+            glacier-cli mcp [--attach | --headless] [--open <level.rfl>] [--read-only] [--allow-destructive]
+                            [--allow-write <dir>]… [--scratch <dir>] [--profile full|build|inspect]
+                            [--tools <a,b>] [--deny-tools <a,b>] [--max-image <px>]
                             [--rf-dir <dir>] [--log <file>]
               Runs a Model Context Protocol server on standard input/output, so an AI assistant (for
               example Claude Code or Claude Desktop) can open, script, build, check, render and save
@@ -460,6 +505,8 @@ internal static class CliHelp
               --attach          always work in the running editor (if none answers yet, every tool says
                                 so and retries; it reconnects after the editor restarts)
               --headless        always run a window-less session
+              --open <level.rfl>  open this level before serving (implies --headless); with --read-only
+                                the tools can look at it but not change it
               --read-only       offer only the tools that never change the level or write files
               --allow-destructive  let tools discard unsaved changes, overwrite other existing files,
                                 and let scripts delete, save and package (off by default); in the
@@ -469,7 +516,10 @@ internal static class CliHelp
                                 folder, the RF install's user_maps and the scripts library always are
               --scratch <dir>   where rendered images are written (default: a temporary folder that
                                 is removed when the server exits)
-              --tools <a,b>     offer only these tools; --deny-tools <a,b> never offer these
+              --profile <name>  the tool set: full (default), build (without the reference-matching,
+                                norms and module-library tools) or inspect (only the tools that never
+                                change the level or write files)
+              --tools <a,b>     offer only these tools of the profile; --deny-tools <a,b> never offer these
               --max-image <px>  the largest rendered image side (default 1024, at most 1568)
               --log <file>      write diagnostics to this file
               Every script run is one undo step labelled "AI: <script>"; the undo tool only takes back
@@ -481,7 +531,7 @@ internal static class CliHelp
     /// <summary>The verbs whose option lines are generated from the tool catalog (their tools' CLI flags).</summary>
     private static readonly HashSet<string> GeneratedOptionVerbs = new(StringComparer.Ordinal)
     {
-        "redo", "checkpoint", "diff", "inspect", "query", "catalog", "spatial", "grade", "ref",
+        "redo", "checkpoint", "diff", "inspect", "query", "catalog", "spatial", "grade", "ref", "dependencies", "package",
     };
 
     /// <summary>
@@ -540,6 +590,9 @@ internal static class CliHelp
               modules harvest|list|show|stats
                                            the detail/architecture module library (help modules)
               save <level>                 save with the editor's save rules (--out <path>)
+              dependencies <level>         assets the level uses: stock, custom or missing
+              package <level>              pack the level and its custom files into a .vpp (--dry-run)
+              refresh-assets --attach      make the editor re-read its asset folders
               render <level> --out <png>   floor plan / view image + pixel-to-world mapping
               ref add|view|list|camera|compare|scale
                                            match the level to reference screenshots (help ref)

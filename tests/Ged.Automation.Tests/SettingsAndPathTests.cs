@@ -159,4 +159,66 @@ public sealed class SettingsAndPathTests
         Assert.Equal(AutomationErrorCodes.PathNotAllowed, ex.Code);
         Assert.Contains(root, ex.Message);
     }
+
+    [Fact]
+    public void Allow_List_Follows_Links_So_A_Junction_Cannot_Lead_Out_Of_An_Allowed_Folder()
+    {
+        using var dir = new TempDir();
+        string root = Directory.CreateDirectory(dir.File("maps")).FullName;
+        string outside = Directory.CreateDirectory(dir.File("outside")).FullName;
+        Directory.CreateDirectory(Path.Combine(outside, "existing"));
+        string link = Path.Combine(root, "link");
+        CreateFolderLink(link, outside);
+        try
+        {
+            var policy = new PathAllowList(() => new[] { root });
+            Assert.False(policy.IsAllowed(Path.Combine(link, "a.rfl")));
+            Assert.False(policy.IsAllowed(Path.Combine(link, "existing", "a.rfl"))); // the link is not the deepest existing folder
+            Assert.False(policy.IsAllowed(Path.Combine(link, "new", "folder", "a.rfl")));
+            Assert.Throws<AutomationException>(() => policy.Require(Path.Combine(link, "a.rfl"), "write"));
+            Assert.True(policy.IsAllowed(Path.Combine(root, "a.rfl")));
+
+            // An allowed folder that is itself reached through a link: both spellings of a file in it are allowed.
+            var linked = new PathAllowList(() => new[] { link });
+            Assert.True(linked.IsAllowed(Path.Combine(link, "a.rfl")));
+            Assert.True(linked.IsAllowed(Path.Combine(outside, "a.rfl")));
+            Assert.False(linked.IsAllowed(Path.Combine(root, "a.rfl")));
+
+            // A link whose target is gone still leads outside.
+            Directory.Delete(outside, recursive: true);
+            Assert.False(policy.IsAllowed(Path.Combine(link, "a.rfl")));
+        }
+        finally
+        {
+            Directory.Delete(link); // the link only, before the temp folder is deleted recursively
+        }
+    }
+
+    /// <summary>A folder link: a junction on Windows (needs no privilege), a symbolic link elsewhere.</summary>
+    private static void CreateFolderLink(string link, string target)
+    {
+        if (!System.OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in new[] { "/c", "mklink", "/J", link, target })
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi)!;
+        p.StandardOutput.ReadToEnd();
+        string error = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        Assert.True(p.ExitCode == 0 && Directory.Exists(link), error);
+    }
 }

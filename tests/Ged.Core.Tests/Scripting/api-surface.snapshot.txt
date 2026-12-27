@@ -2,14 +2,23 @@ aabb.center:vec
 aabb.max:vec
 aabb.min:vec
 aabb.size:vec
+asset_dependency.kind:string
+asset_dependency.name:string
+asset_dependency.references:number
+asset_dependency.source:string
+asset_dependency.status:string
+asset_refresh.added:number
+asset_refresh.removed:number
 asset_usage.description:string
 asset_usage.kind:string
 asset_usage.referenced_as:string
 asset_usage.uid:number
 assets.available:boolean
 assets.brushes_using(string):brush_query
+assets.dependencies():asset_dependency[]
 assets.exists(string):boolean
 assets.is_used(string):boolean
+assets.refresh():asset_refresh
 assets.replace_texture(string,string):number
 assets.texture_sources():texture_info[]
 assets.textures():string[]
@@ -155,6 +164,7 @@ field_info.slot:string
 field_info.type:string
 ged.allow_destructive:boolean
 ged.api_version:number
+ged.clock():number
 ged.confirm(string):boolean
 ged.conventions:string
 ged.describe(any):type_info
@@ -206,6 +216,7 @@ hole_report.positions:vec[]
 level.all_brushes():brush_query
 level.alpine:props
 level.audit(table?):table
+level.brush(number):brush
 level.brush(table):brush
 level.brush_count:number
 level.brush_from_points(table):brush
@@ -275,7 +286,9 @@ lint.add(string,string,number?):nil
 lint.contributed():lint_finding[]
 lint.run():lint_report
 lint_finding.category:string
+lint_finding.code:string
 lint_finding.has_location:boolean
+lint_finding.id:string
 lint_finding.message:string
 lint_finding.pos:vec?
 lint_finding.severity:string
@@ -479,6 +492,7 @@ prefab_instance.uids:number[]
 props.all():table
 props.fields():field_info[]
 props.get(string):any
+props.props():table
 props.set(string,any):props
 props.set_many(table):props
 ref.calibrate(table):table
@@ -488,9 +502,11 @@ ref.heights(table):table
 ref.info():table
 ref.mask(table):table
 ref.mask_edit(table):table
+ref.match_sky(table):table
 ref.match_textures(table):table
 ref.open(string):table
 ref.shot_compare(table):table
+ref.shot_exposure(table):table
 ref.shot_lighting(table):table
 ref.shot_locate(table):table
 ref.shot_measure(table):table
@@ -550,6 +566,7 @@ spatial.cover(table?):table
 spatial.freshness():table
 spatial.graph(table?):table
 spatial.item_report():table
+spatial.lighting(table?):table
 spatial.locations(string,number?):table
 spatial.los(any,any):boolean
 spatial.point_info(any):table

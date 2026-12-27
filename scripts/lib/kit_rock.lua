@@ -90,15 +90,23 @@ end
 --   * the playable view band (the foot zone plus kit.defaults.organic_view metres above the floor) keeps full facets;
 --   * rock above it is coarser (kit.defaults.organic_far times the cells' size, half as much again from 8 m higher):
 --     far and high faces are seen from afar;
---   * a call whose rock would not fit its share of what is left (0.6 of it) coarsens its view band (up to 1.6x) and
---     its far rock (up to 2x more).
+--   * a call whose rock would not fit its share of what is left (0.6 of it) is fitted to that share: its rock is
+--     generated, measured (the faces its hulls will have) and cut coarser by one factor s until it fits (R.fit; the
+--     split over view band, far rock and foot is R.budget_split); the facets fall about as a power of s, so the rock
+--     a binding budget leaves is close to the share (halve the budget, halve the rock) down to the coarsest cut.
+-- organic_view and organic_far decide where the facets go (how high the full band reaches, how much coarser the rock
+-- above it is); while the budget binds the fit keeps the total at the share, so they move the count only when it does
+-- not. A builder call or a kit.trace region may carry its own organic_budget (seen facets fitted on its own, or false
+-- for full facets).
 -- What is left is read from the level itself (the faces of its organic detail brushes, a little under half of which are
 -- seen; the others lie inside neighbouring chunks or the wall, and the build gives those no surface when the level
--- would pass the cap), so the budget holds across runs and scripts.
+-- would pass the cap), so the budget holds across runs and scripts. A coarse cell keeps its relief: its middle row
+-- bulges out by a share of its height, so every front facet leans 10 to 22 degrees (no large vertical slabs).
 -- ---------------------------------------------------------------------------------------------
 local ORGANIC_KITS = { "trace_rock", "rock_mass", "rock_wall", "boulders", "rock_detail", "cave", "canyon", "passage", "pit" }
 local SEEN_SHARE = 0.45
 R.ORGANIC_KITS = ORGANIC_KITS
+R.SEEN_SHARE = SEEN_SHARE
 
 -- The seen facets left in the level's budget, and the budget (nil when it is off).
 function R.budget_left()
@@ -108,20 +116,87 @@ function R.budget_left()
   return math.max(0, budget - used), budget
 end
 
--- The extra coarsening of a call's rock: band and far are its seen-facet estimates at the static rule. Both 1 when they
--- fit 0.6 of what is left. Otherwise the view band takes at most 60 % of that share (its cells grow up to 1.6x) and the
--- far rock fits what remains (its cells grow up to 2x more). Returns band_scale, far_scale.
-function R.budget_scales(band, far)
-  local left, budget = R.budget_left()
-  if budget == nil then return 1, 1 end
-  local allow = 0.6 * left
-  if band + far <= allow then return 1, 1 end
-  local bs = 1
-  if band > 0.6 * allow then bs = math.min(1.6, math.sqrt(band / math.max(0.6 * allow, 1))) end
-  local room = allow - band / (bs * bs)
-  local fs = 1
-  if far > 0 and far > room then fs = math.min(2, math.sqrt(far / math.max(room, far / 4))) end
-  return bs, fs
+-- The seen facets of a list of hulls (the budget's measure: SEEN_SHARE of the faces they will have as brushes). With a
+-- calibration table cal, the first call builds the hulls natively and records the faces per hull by point count; later
+-- calls (the same builder at other coarsenings) count hulls only, at those rates (a key not seen yet is built).
+function R.seen(hulls, cal)
+  if #hulls == 0 then return 0 end
+  local core = ged.import("kit_core")
+  if cal == nil then return core:hull_faces(hulls) * SEEN_SHARE end
+  local by, faces, unknown = {}, 0, {}
+  for _, h in ipairs(hulls) do
+    local k = #h
+    by[k] = by[k] or {}
+    local l = by[k]
+    l[#l + 1] = h
+  end
+  local keys = {}
+  for k in pairs(by) do keys[#keys + 1] = k end
+  table.sort(keys)
+  for _, k in ipairs(keys) do
+    local c = cal[k]
+    if c then faces = faces + #by[k] * c else unknown[#unknown + 1] = k end
+  end
+  for _, k in ipairs(unknown) do
+    local f = core:hull_faces(by[k])
+    cal[k] = f / #by[k]
+    faces = faces + f
+  end
+  return faces * SEEN_SHARE
+end
+
+-- The band, far and foot scales of the budget's coarsening factor s (1 to 6): the view band's cells grow with s up to
+-- 2.5x, the far rock's as s^2 / that, up to 5x; from s = 3 the foot zone's cells grow too and its scree heaps thin out
+-- (s / 2.4, up to 2.5x; the foot still keeps inside the floor's tolerance).
+function R.budget_split(s)
+  local b = math.min(s, 2.5)
+  return b, math.min(5, s * s / b), s > 3 and math.min(2.5, s / 2.4) or 1
+end
+
+-- The coarsening s (1 to smax) at which a builder's rock fits allow seen facets: seen(s) builds the rock's hulls at s
+-- and measures them. 1 when the static rule fits; otherwise up to five measured steps (the facets fall about as a power
+-- of s; once a step fits, the search stays between the coarsest s found too fine and the finest found to fit) until a
+-- fit within 4 % under allow or smax. Returns the finest s found to fit (else the coarsest tried), the seen facets
+-- there and the steps {s, seen}.
+function R.fit(seen, allow, smax)
+  local steps = {}
+  local function ev(s) local S = seen(s) steps[#steps + 1] = { s, S } return S end
+  local S1 = ev(1)
+  if S1 <= allow then return 1, S1, steps end
+  allow = math.max(allow, 1)
+  -- lo: the coarsest s known to give too many facets; hi: the finest s known to fit (the answer)
+  local lo, Slo, hi, Shi = 1, S1, nil, nil
+  local ps, pS = 1, S1
+  local s = clamp(math.sqrt(S1 / allow), 1, smax)
+  for _ = 1, 5 do
+    local S = ev(s)
+    if S <= allow then
+      if hi == nil or s < hi then hi, Shi = s, S end
+      if S >= 0.96 * allow then break end
+    elseif s > lo then
+      lo, Slo = s, S
+    end
+    if hi == nil and s >= smax then break end
+    local ns
+    if hi ~= nil then
+      -- bracketed: interpolate on log s (the facets fall about as a power of s), kept inside the bracket
+      local e = (Slo > Shi and hi > lo) and math.log(Slo / Shi) / math.log(hi / lo) or 0
+      ns = e > 0 and lo * (Slo / allow) ^ (1 / e) or (lo + hi) / 2
+      ns = clamp(ns, lo + 0.2 * (hi - lo), hi - 0.2 * (hi - lo))
+    else
+      -- not there yet: extrapolate with the power the last two steps showed (a flat response takes a long step)
+      local e = (pS > S and s > ps) and clamp(math.log(pS / S) / math.log(s / ps), 0.3, 3) or 2
+      ns = clamp(s * (S / allow) ^ (1 / e) * 1.03, s + 0.02, smax)
+    end
+    ps, pS = s, S
+    if math.abs(ns - s) < 0.01 then break end
+    s = ns
+  end
+  if hi ~= nil then return hi, Shi, steps end
+  -- nothing fits: the step that left the fewest facets
+  local bs, bS = 1, S1
+  for _, p in ipairs(steps) do if p[2] < bS then bs, bS = p[1], p[2] end end
+  return bs, bS, steps
 end
 
 -- The coarsening of the cells starting h metres above the floor: 1 in the view band (up to `view`), `far` above it,
@@ -210,7 +285,18 @@ function R.wall_skin(a, b, n, o)
   local rowh = o.band or clamp(H / 6, 0.9, 2.2)
   local size = o.size or clamp(H / 3.5, 1.8, 4.2)
   local talus_reach = math.min(o.talus or base[2], base[2] + 2)
-  local function P(s, d, y) return { a[1] + u[1] * s + n[1] * d, y, a[2] + u[2] * s + n[2] * d } end
+  -- floor_at(s): the floor actually under the line at s (a ramp's slope, a dip or a fill beside the wall); ceil_at(s):
+  -- a ceiling that follows a ramp. The skin is built for a level floor at y0 and a level top at y1, then stretched
+  -- point by point between the floor and the ceiling actually there (its top stays at y1 without ceil_at)
+  local floor_at, ceil_at = o.floor_at, o.ceil_at
+  local function P(s, d, y)
+    if floor_at or ceil_at then
+      local fl = floor_at and floor_at(s) or y0
+      local cl = ceil_at and ceil_at(s) or y1
+      if y <= y1 then y = fl + (y - y0) * (cl - fl) / H else y = cl + (y - y1) end
+    end
+    return { a[1] + u[1] * s + n[1] * d, y, a[2] + u[2] * s + n[2] * d }
+  end
 
   -- columns of one tier: cell boundaries along the line, each cell split by a centre column (fine columns:
   -- 2k-1 boundaries, 2k centres). Every tier has its own, so vertical joints do not line up into a grid.
@@ -366,7 +452,7 @@ function R.wall_skin(a, b, n, o)
   for k = 1, ntier do
     local tr = tiers[k]
     local th = tr.t1 - tr.t0
-    local cf = (k > 1 and lod) and math.max(lod.band or 1, R.lod_at(tr.t0 - y0, view_h, lod.far or 1)) or 1
+    local cf = (k > 1 and lod) and math.max(lod.band or 1, R.lod_at(tr.t0 - y0, view_h, lod.far or 1)) or ((lod and lod.foot) or 1)
     local fine = make_cols(cf)
     local nf = #fine
     local rowc = rowh * cf
@@ -392,6 +478,12 @@ function R.wall_skin(a, b, n, o)
         local d = field(k, s, y)
         d = d + st.range(-r_jit, r_jit)
         if not even_c or not even_r then d = d + st.range(0, r_jit) end -- centres bulge: faceted chunks
+        if cf > 1 and not even_r then
+          -- a coarse cell keeps its relief: its middle row bulges by a share of the row height, so every front facet
+          -- leans 10 to 22 degrees (a lattice hash, not the stream: the rest of the rock is drawn as before)
+          local ang = math.rad(10 + 12 * R.hash01(r, c, k * 7919 + math.floor(L * 16)))
+          d = d + math.min(0.6 * reach + 0.3, 0.5 * (th / nr) * math.tan(ang))
+        end
         if tr.foot then d = math.min(d, base[2]) end
         if prev ~= nil then
           -- an overhang's underside slopes (no flatter than about 40 degrees) from the tier below
@@ -409,8 +501,8 @@ function R.wall_skin(a, b, n, o)
         if k == 1 and y <= y0 + 0.5 then foot = math.max(foot, d) end
       end
     end
-    -- cells: 3 x 3 front points each plus the back corners (a coarsened far tier keeps the 4 corners and the bulging
-    -- centre: 4 front facets instead of 8, the edges between neighbours straight on both sides)
+    -- cells: 3 x 3 front points each plus the back corners (a coarsened far tier keeps the 4 corners and its bulging
+    -- middle row: 6 front facets instead of 8, each leaning between a corner row and the middle row)
     local five = cf > 1 and lod ~= nil and R.lod_at(tr.t0 - y0, view_h, lod.far or 1) > 1
     for r = 1, fr - 2, 2 do
       for c = 1, nf - 2, 2 do
@@ -419,7 +511,7 @@ function R.wall_skin(a, b, n, o)
         for rr = r, r + 2 do
           for cc = c, c + 2 do
             local q = F[rr][cc]
-            if five and (rr == r + 1) ~= (cc == c + 1) then q = nil end
+            if five and rr ~= r + 1 and cc == c + 1 then q = nil end
             if q then
             pts[#pts + 1] = P(q[1], q[3], q[2])
             smin, smax = math.min(smin, q[1]), math.max(smax, q[1])
@@ -474,7 +566,7 @@ function R.wall_skin(a, b, n, o)
       }
       foot = math.max(foot, toe)
     end
-    s = s + w + st.range(1.5, 5)
+    s = s + w + st.range(1.5, 5) * ((lod and lod.foot) or 1)
   end
   return hulls, foot
 end
@@ -894,11 +986,15 @@ function R.mass_hulls(poly, y0, y1, o)
   local y = yT
   local th0 = column and 1.6 or band
   -- the organic budget's level of detail: strata starting above the view band (lod.view metres over the foot) are
-  -- lod.far times thicker and keep only their bulge and shoulder rows
+  -- lod.far times thicker and keep only their bulge and shoulder rows. A band the caller gave (o.band_fixed) is kept
+  -- at every height: far strata then stay band thick and drop rows instead (the ledge and shoulder rows above the
+  -- view band, the bulge row too from 8 m higher), so the band always sets how many strata the mass has; only the
+  -- budget's fit (o.band_scale, the mass's coarsening) makes them thicker.
   local lod = o.lod
+  local far_hi = lod and R.lod_at(math.huge, 0, lod.far or 1) or 1
   while y < y1 - 0.3 do
     local far = (lod and y - y0 >= (lod.view or 5)) and R.lod_at(y - y0, lod.view or 5, lod.far or 1) or 1
-    local thf = th0 * far
+    local thf = o.band_fixed and th0 * (o.band_scale or 1) or th0 * far
     local th = thf * st.range(0.75, 1.25)
     if y + th > y1 - 0.45 * thf then th = y1 - y end
     local last = y + th >= y1 - 1e-6
@@ -908,7 +1004,7 @@ function R.mass_hulls(poly, y0, y1, o)
     -- a ledge: this stratum starts further in than the one below finished
     if strata_n > 1 and not column then cur = cur + step * st.range(0.1, 1.2) * 0.6 end
     if strata_n > 1 and far <= 1 then row(y + 0.12 * math.min(th, 1.5), cur, 0.45) end
-    row(y + 0.45 * th, math.max(-0.3, cur - bulge), 0.5)
+    if not (o.band_fixed and far > 1 and far >= far_hi) then row(y + 0.45 * th, math.max(-0.3, cur - bulge), 0.5) end
     if last then
       if far <= 1 then row(y + 0.82 * th, cur + 0.4 * sh, 0.45) end
       row(y1, cur + sh + (column and 0 or 0.25), 0.35, true)
@@ -1000,24 +1096,25 @@ function R.mass_hulls(poly, y0, y1, o)
   return hulls, math.max(2, strata_n + (talus > 0 and 1 or 0))
 end
 
----@kit kit.rock_mass{name?, poly, y0, y1, units?, band?, step?, roughness?, talus?, top_vary?, seed?, group?, texture?|textures?} → rock_mass — A rock mass that follows a plan outline (mesa, outcrop, cliff, buttress) as eroded rock: a talus apron, rounded strata stepping in with ledges, a wandering rim; the foot keeps the outline. Build it after the air it stands in.
+---@kit kit.rock_mass{name?, poly, y0, y1, units?, band?, step?, roughness?, talus?, top_vary?, seed?, organic_budget?, group?, texture?|textures?} → rock_mass — A rock mass that follows a plan outline (mesa, outcrop, cliff, buttress) as eroded rock: a talus apron, rounded strata stepping in with ledges, a wandering rim; the foot keeps the outline. Build it after the air it stands in.
 ---@opt name: string = rock_mass<n> — Names the mass (tags, group).
 ---@opt poly: {x, z}[] — Required: the plan outline (3 to 256 points, world metres or with units = "px" picture pixels); concave allowed.
 ---@opt y0: number — Required: the foot height (the mass sinks 0.25 m below it so it never floats).
 ---@opt y1: number — Required: the top height (the highest stratum reaches it; others stop lower).
 ---@opt units: string = "m" — "m" world metres, "px" picture pixels through ref.calibrate.
----@opt band: number = (y1 - y0) / 4 (1.2 to 4) — Stratum height in metres.
+---@opt band: number = (y1 - y0) / 4 (1.2 to 4) — Stratum height in metres. Given, it holds at every height (high strata drop rows instead of thickening), so it sets the strata count of a tall mass too.
 ---@opt step: number = 0.5 — How far each stratum steps in from the one below, metres on average (0 = sheer sides).
 ---@opt roughness: number = 0.25 + 0.06 × height (at most 1.2) — How far outline corners push out at random, metres.
 ---@opt talus: number = 0.18 × height (0.5 to 3; none when step is 0) — Height of the talus apron at the foot, metres (0 = none); it slopes up about 34° from the outline.
 ---@opt top_vary: number = 0.35 — The share of the top stratum's height the rim may lose around the outline (a wandering skyline).
 ---@opt seed: integer = 1 — The random stream.
+---@opt organic_budget: number|false = its share of kit.defaults.organic_budget — Seen facets this mass is fitted to on its own; false keeps full facets.
 ---@opt group: boolean = true — Group the mass's brushes under its name.
 ---@opt texture: string = kit.defaults.rock_texture — One texture for every face.
 ---@opt textures: {floor=, wall=, ceiling=} = kit.defaults.rock_textures — Textures by player-relative role (tops are floor); without it the default rock is one texture on every face.
 function kit.rock_mass(t)
   local api = "kit.rock_mass"
-  check_keys(api, t, { "name", "poly", "y0", "y1", "units", "band", "step", "roughness", "talus", "top_vary", "seed", "group", "texture", "textures" })
+  check_keys(api, t, { "name", "poly", "y0", "y1", "units", "band", "step", "roughness", "talus", "top_vary", "seed", "group", "texture", "textures", "organic_budget" })
   local name = name_for(api, "rock_mass", t.name)
   local y0, y1 = number(api, "y0", t.y0), number(api, "y1", t.y1)
   if y1 - y0 < 0.5 then fail(api, "y1 (" .. fmt(y1) .. ") must be at least 0.5 m above y0 (" .. fmt(y0) .. ").") end
@@ -1052,29 +1149,35 @@ function kit.rock_mass(t)
   local talus = t.talus ~= nil and number(api, "talus", t.talus) or nil
   if talus ~= nil and (talus < 0 or talus > 0.4 * (y1 - y0) + 1e-9) then fail(api, "'talus' must be 0 to 0.4 of the height (" .. fmt(0.4 * (y1 - y0)) .. " m).") end
   -- The organic budget: full strata in the view band, coarser above; a mass that would not fit its share of what is
-  -- left of the level's budget is cut coarser all round (its outline sectors and far strata), up to 3x. A sector of
-  -- a stratum row shows about 2.5 facets.
-  local budgeted = type(kit.defaults.organic_budget) == "number" and kit.defaults.organic_budget > 0
+  -- left of the level's budget (or its own organic_budget) is fitted to it, cut coarser all round (its outline sectors
+  -- and far strata), up to 3x (R.fit measures the hulls it would build).
+  local own = t.organic_budget
+  if own ~= nil and own ~= false and (type(own) ~= "number" or own <= 0) then
+    fail(api, "'organic_budget' must be a number of seen facets (more than 0) or false (full facets).")
+  end
+  local budgeted = own ~= false and ((type(kit.defaults.organic_budget) == "number" and kit.defaults.organic_budget > 0) or type(own) == "number")
   local view, far0 = kit.defaults.organic_view or 5, kit.defaults.organic_far or 3
   local function make(coarse, far)
-    return R.mass_hulls(poly, y0, y1, { st = R.stream(seed), band = band, step = step, rough = rough, top_vary = vary, talus = talus,
+    return R.mass_hulls(poly, y0, y1, { st = R.stream(seed), band = band, band_fixed = band ~= nil, band_scale = coarse, step = step, rough = rough, top_vary = vary, talus = talus,
       convex_pieces = I.convex_pieces, coarse = coarse, lod = budgeted and { view = view, far = far } or nil })
   end
   local hulls, nb = make(1, far0)
-  local scale = 1
+  local scale, seen = 1, nil
   if budgeted then
-    local left = R.budget_left()
-    local est = 2.5 * #hulls
-    if est > 0.6 * left then
-      scale = math.min(3, math.sqrt(est / math.max(0.6 * left, est / 9)))
-      hulls, nb = make(scale, far0 * scale)
-    end
+    local allow = type(own) == "number" and own or 0.6 * R.budget_left()
+    local cal = {}
+    scale, seen = R.fit(function(s)
+      if s == 1 then return R.seen(hulls, cal) end
+      return R.seen((make(s, far0 * s)), cal)
+    end, allow, 3)
+    if scale > 1 then hulls, nb = make(scale, far0 * scale) end
   end
   local brushes = R.emit(hulls, { name = name, fn = "rock_mass", part = "stratum", texture = tex, textures = texs, one_material = t.textures == nil })
   local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
   for _, q in ipairs(poly) do x0, z0, x1, z1 = math.min(x0, q[1]), math.min(z0, q[2]), math.max(x1, q[1]), math.max(z1, q[2]) end
   return {
     kind = "rock_mass", name = name, brushes = brushes, count = #brushes, strata = nb, outline = poly, budget_scale = scale,
+    seen = seen and math.floor(seen + 0.5) or nil,
     min = I.vec(x0, y0, z0), max = I.vec(x1, y1, z1),
     group = group_if_many(name, brushes, boolean(api, "group", t.group, true)),
   }

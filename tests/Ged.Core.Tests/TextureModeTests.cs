@@ -37,7 +37,7 @@ public sealed class TextureModeTests
         foreach (FaceVertex fv in top.Vertices)
         {
             Vec3 p = g.Vertices[fv.Index];
-            Assert.Equal(p.X, fv.TextureCoords.U, 3);
+            Assert.Equal(-p.X, fv.TextureCoords.U, 3); // RED (FUN_00499820) negates U on faces facing +Z
             Assert.Equal(-p.Y, fv.TextureCoords.V, 3); // V is negated
         }
     }
@@ -50,7 +50,7 @@ public sealed class TextureModeTests
         // 128 px/m on a 256 px texture => half a tile per metre.
         UvOps.BoxMap(g, top, pixelsPerMeter: 128f, texWidthPx: 256, texHeightPx: 256);
         FaceVertex corner = top.Vertices.First(v => g.Vertices[v.Index].ApproxEquals(new Vec3(1, 1, 1)));
-        Assert.Equal(0.5f, corner.TextureCoords.U, 3);
+        Assert.Equal(-0.5f, corner.TextureCoords.U, 3); // U = -x on a +Z face
         Assert.Equal(-0.5f, corner.TextureCoords.V, 3);
     }
 
@@ -75,7 +75,7 @@ public sealed class TextureModeTests
         Face top = FaceWithNormal(g, new Vec3(0, 0, 1));
         UvOps.BoxMap(g, top, pixelsPerMeter: 256f, texWidthPx: 256, texHeightPx: 128);
         FaceVertex corner = top.Vertices.First(v => g.Vertices[v.Index].ApproxEquals(new Vec3(1, 1, 1)));
-        Assert.Equal(1f, corner.TextureCoords.U, 3);   // 256/256
+        Assert.Equal(-1f, corner.TextureCoords.U, 3);  // 256/256, U = -x on a +Z face
         Assert.Equal(-2f, corner.TextureCoords.V, 3);  // 256/128
     }
 
@@ -201,10 +201,12 @@ public sealed class TextureModeTests
 
         Vec3 worldNormal = rot.Transform(new Vec3(0, 0, 1));
         (int uAxis, int vAxis) = GeometryUtil.DominantProjection(worldNormal);
+        // RED's sign: U = z on a face facing +X, -z facing -X (the turned face faces one of them)
+        float sign = uAxis == 2 ? (worldNormal.X > 0 ? 1f : -1f) : 1f;
         foreach (FaceVertex fv in local.Vertices)
         {
             Vec3 world = pos.Add(rot.Transform(g.Vertices[fv.Index]));
-            Assert.Equal(world.Component(uAxis), fv.TextureCoords.U, 3);
+            Assert.Equal(sign * world.Component(uAxis), fv.TextureCoords.U, 3);
             Assert.Equal(-world.Component(vAxis), fv.TextureCoords.V, 3);
         }
     }
@@ -228,7 +230,7 @@ public sealed class TextureModeTests
         UvOps.BoxMap(a, aTop, aRot, aPos, 256f, 256, 256);
         UvOps.BoxMap(b, bTop, bRot, bPos, 256f, 256, 256);
 
-        // World +Y face maps (X, Z): U = worldX, V = -worldZ at unit scale — for BOTH brushes.
+        // World +Y face maps (X, Z) as RED does: U = -worldX, V = worldZ at unit scale — for BOTH brushes.
         AssertBoxWorldProjection(a, aTop, aRot, aPos);
         AssertBoxWorldProjection(b, bTop, bRot, bPos);
 
@@ -239,7 +241,7 @@ public sealed class TextureModeTests
             Uv ub = WorldCornerUv(b, bTop, bRot, bPos, seam);
             Assert.Equal(ua.U, ub.U, 3);
             Assert.Equal(ua.V, ub.V, 3);
-            Assert.Equal(2f, ua.U, 3); // U tracks world X across the seam
+            Assert.Equal(-2f, ua.U, 3); // U tracks world X (negated on a +Y face) across the seam
         }
     }
 
@@ -248,8 +250,8 @@ public sealed class TextureModeTests
         foreach (FaceVertex fv in f.Vertices)
         {
             Vec3 w = pos.Add(rot.Transform(g.Vertices[fv.Index]));
-            Assert.Equal(w.X, fv.TextureCoords.U, 3);
-            Assert.Equal(-w.Z, fv.TextureCoords.V, 3);
+            Assert.Equal(-w.X, fv.TextureCoords.U, 3);
+            Assert.Equal(w.Z, fv.TextureCoords.V, 3);
         }
     }
 
@@ -302,12 +304,12 @@ public sealed class TextureModeTests
     {
         Geometry g = Box2();
         Face top = FaceWithNormal(g, new Vec3(0, 0, 1));
-        UvOps.BoxMap(g, top, 256f, 256, 256); // centroid (0,0)
+        UvOps.BoxMap(g, top, 256f, 256, 256); // centroid (0,0); U = -x on a +Z face
         UvOps.FlipU(top);
         foreach (FaceVertex fv in top.Vertices)
         {
             Vec3 p = g.Vertices[fv.Index];
-            Assert.Equal(-p.X, fv.TextureCoords.U, 3);
+            Assert.Equal(p.X, fv.TextureCoords.U, 3);
         }
     }
 
@@ -319,12 +321,12 @@ public sealed class TextureModeTests
         UvOps.BoxMap(g, top, 256f, 256, 256); // corners at (+-1,+-1), centroid (0,0)
         UvOps.Scale(top, 2f, 2f);
         FaceVertex c = top.Vertices.First(v => g.Vertices[v.Index].ApproxEquals(new Vec3(1, 1, 1)));
-        Assert.Equal(2f, c.TextureCoords.U, 3);
+        Assert.Equal(-2f, c.TextureCoords.U, 3); // U = -x on a +Z face
         Assert.Equal(-2f, c.TextureCoords.V, 3);
 
         UvOps.Offset(top, 0.1f, 0f);
         UvOps.SnapToGrid(top, 1f);
-        Assert.Equal(2f, c.TextureCoords.U, 3); // 2.1 -> 2
+        Assert.Equal(-2f, c.TextureCoords.U, 3); // -1.9 -> -2
     }
 
     [Fact]

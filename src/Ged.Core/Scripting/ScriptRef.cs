@@ -798,7 +798,7 @@ public sealed partial class ScriptRef
         return new RefShape(name, Ring(t, units, "the polygon"), Array.Empty<IReadOnlyList<(double X, double Y)>>(), kind);
     }
 
-    [ScriptDoc("The level's walkable floor vs the mask: {score, iou, iou_tol, walls_mean_m, missing_m2, extra_m2, worst = {{kind, area_m2, box_world, center}}}; out writes an overlay.",
+    [ScriptDoc("The walkable floor players reach vs the mask (floor = \"all\": every standable floor): {score, iou, iou_tol, walls_mean_m, missing_m2, extra_m2, worst, floor}; out writes an overlay.",
         Example = "local c = ref.compare{out = \"cmp.png\", build = \"sealed\"} print(c.score, c.worst[1].kind, c.worst[1].center[1])", Since = 2)]
     [ScriptOptions(nameof(ScriptOptionSets.RefCompare))]
     public Dictionary<string, object?> Compare(ScriptArgs? args = null)
@@ -837,14 +837,27 @@ public sealed partial class ScriptRef
             (yMin, yMax) = (Math.Min(y[0], y[1]), Math.Max(y[0], y[1]));
         }
 
+        string floorKind = args.String(Api, "floor") ?? "reachable";
+        if (floorKind is not ("reachable" or "all"))
+        {
+            throw new ScriptApiException($"{Api}: floor must be \"reachable\" or \"all\" (got \"{floorKind}\").");
+        }
+
         ReferenceCompare.Result r;
+        string floorUsed = "all";
         using (_ctx.EnterHostOperation())
         {
             RecreationFloor floor = RecreationFloor.Measure(geo, TerrainGround.Of(_ctx.Document.Rfl), _ctx.Cancellation);
+            if (floorKind == "reachable" && PlayerFloor.Footprint(SpatialLevel.FromDocument(_ctx.Document, geo), floor, _ctx.Cancellation) is { } reachable)
+            {
+                (floor, floorUsed) = (reachable, "reachable");
+            }
+
             r = ReferenceCompare.Run(floor, cal, img, mask, Rect(Api, args, "crop", img), args.Int(Api, "worst", 5), yMin, yMax);
         }
 
         Dictionary<string, object?> t = r.Table;
+        t["floor"] = floorUsed;
         t["geometry"] = fresh.State;
         if (fresh.Note is not null)
         {
@@ -1109,6 +1122,7 @@ public static partial class ScriptOptionSets
         new("out", "string", "none", "Write the overlay .png: picture dimmed, floor cyan, missing red, extra orange, mask edge yellow, worst regions boxed."),
         new("crop", "{x, y, w, h}", "the mask's bounds + margin", "Compare only this window of the picture."),
         new("y", "{min, max}", "all heights", "Only floor between these heights (one storey)."),
+        new("floor", "string", "\"reachable\"", "\"reachable\": the walkable floor players reach from the spawns (no rock ledges, sealed rooms or plinth tops; all floor without spawns), as the heights render reads it; \"all\": every standable floor."),
         new("worst", "number", "5", "How many worst regions to list."),
         new("build", "string", "\"none\"", "\"sealed\" runs ops.build() first so the current brushes are measured."),
         new("path", "string", "current", PathDoc));

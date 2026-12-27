@@ -162,7 +162,7 @@
       "fix": "Add cover 1.2-2.5 m tall every 5-6 m in open spaces and sightline breakers (kit.dress cover); distance-to-cover p90 <= 4.5 m."
     },
     {
-      "id": "G21", "group": "tex", "doc": "Texture scale and alignment: metres per texture tile p50 <= 6, and >= 55% of the wall area reads the same way round (box mapping mirrors half the walls: 0.50; study exemplars 0.60-1.00, p50 0.98).",
+      "id": "G21", "group": "tex", "doc": "Texture scale and alignment: metres per texture tile p50 <= 6, and >= 55% of the wall area reads the same way round (half-mirrored mapping reads 0.50; study exemplars 0.60-1.00, p50 0.98).",
       "rule": { "all": [ { "metric": "metres_per_tile_p50", "max": 6 }, { "metric": "uv_handedness", "min": 0.55, "default": 1 } ] },
       "locate": [ "uv" ],
       "fix": "Map at 4 m per tile (64 px/m for 256 px textures) or by real texture size (ppm = 64); never more than 6 m per tile. Line textures up like a mapper: level.uv_align{} (walls stand on the floor line, wrap around corners, never mirrored; girder and trim textures run along beams, posts and pilasters; the kit does it with kit.defaults.uv_align), then rebuild."

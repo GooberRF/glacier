@@ -70,9 +70,12 @@ public sealed class SpatialLevel
     /// </summary>
     public Func<string, Editing.TextureGrain>? TextureGrain { get; init; }
 
-    /// <summary>This level with texture pixel sizes from <paramref name="sizes"/> (e.g. <see cref="Assets.TextureSizeLookup.Get"/>) and optionally grains.</summary>
-    public SpatialLevel WithTextureSize(Func<string, (int Width, int Height)?> sizes, Func<string, Editing.TextureGrain>? grain = null) =>
-        new(Rfl, Objects, Geometry, FileName, Freshness) { TextureSize = sizes, TextureGrain = grain };
+    /// <summary>The direction a texture's bands run at any size (<see cref="Editing.TextureGrains.Pattern"/>), when known; null = member stripes are not read.</summary>
+    public Func<string, Editing.TextureGrain>? TexturePattern { get; init; }
+
+    /// <summary>This level with texture pixel sizes from <paramref name="sizes"/> (e.g. <see cref="Assets.TextureSizeLookup.Get"/>) and optionally grains and band patterns.</summary>
+    public SpatialLevel WithTextureSize(Func<string, (int Width, int Height)?> sizes, Func<string, Editing.TextureGrain>? grain = null, Func<string, Editing.TextureGrain>? pattern = null) =>
+        new(Rfl, Objects, Geometry, FileName, Freshness) { TextureSize = sizes, TextureGrain = grain, TexturePattern = pattern };
 
     /// <summary>
     /// The level of <paramref name="document"/>, measuring <paramref name="geometry"/> (default: its stored compiled

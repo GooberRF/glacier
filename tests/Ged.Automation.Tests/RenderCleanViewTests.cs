@@ -356,11 +356,15 @@ public sealed class RenderCleanViewTests
             Assert.False(px >= lx && px < lx + lw && py >= ly && py < ly + lh, $"the legend covers the level at {p}");
         }
 
-        // A region far bigger than the storey frames the part of it the slice has geometry in.
+        // A region is framed exactly as given, even one far bigger than the storey (plans line up with a reference
+        // picture of that region): no margin, the image covers the region edge to edge.
         (_, RenderResult rr) = Render(gd, host.Document!, new JsonObject { ["maxSide"] = 1024, ["region"] = "-200,-10,-200,200,20,200" }, "clean_plan_l_shape_big_region.png");
-        Assert.Equal("region (geometry in the slice)", rr.FramedOn);
-        Assert.InRange(rr.Framing.Min[0], -31, -29);
-        Assert.InRange(rr.Framing.Max[2], 25, 27);
-        Assert.InRange(rr.WorldPerPixel, 0.055, 0.075);
+        Assert.Equal("region", rr.FramedOn);
+        Assert.Equal(0, rr.Margin);
+        Assert.Equal(1024, rr.Width);
+        Assert.Equal(1024, rr.Height);
+        Assert.InRange(rr.ImageWorld!.Min[0], -200.5, -199.5);
+        Assert.InRange(rr.ImageWorld.Max[2], 199.5, 200.5);
+        Assert.InRange(rr.WorldPerPixel, 400 / 1024.0 - 0.001, 400 / 1024.0 + 0.001);
     }
 }

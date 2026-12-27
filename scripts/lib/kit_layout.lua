@@ -4087,8 +4087,8 @@ RECIPES.arena = {
   inner = function(R)
     solid(R, "block", R.cx - 5, R.y, R.cz - 5, R.cx + 5, R.y + 3, R.cz + 5)
     box(R, "tunnel", R.cx - 5.5, R.y, R.cz - 1.5, R.cx + 5.5, R.y + 2.5, R.cz + 1.5, { air = true })
+    -- one ramp up to the block's top (a second from the same floor into the same perch has no purpose)
     ramp(R, "ramp_s", R.cx, R.y, R.cz - 11, "+z", 3, 3, 6)
-    ramp(R, "ramp_n", R.cx, R.y, R.cz + 11, "-z", 3, 3, 6)
     local q = math.min(R.w, R.d) / 2 - 7
     local k = 0
     for _, s in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
@@ -5172,6 +5172,34 @@ local function build_link_solid(P, gname, open_air)
   return made
 end
 
+-- A link's lights shine down as wide cones with the stock maps' linear falloff (range about 1.8 x their height over
+-- the floor): a pool under each light with the corridor walls beside it lit, and darker stretches between them (a
+-- row of long point lights washes a corridor even). See kit_dress.lua's INDOOR notes.
+local LINK_LIGHT = { rot = { yaw = 0, pitch = -90 }, fov = 110, dropoff = 40, k = 1.8, min = 5, max = 9 }
+local function link_light_props(color, height)
+  return { color = color or kit.defaults.light_color, size_range = math.min(LINK_LIGHT.max, math.max(LINK_LIGHT.min, LINK_LIGHT.k * height)),
+    type = "Spot", spot_fov = LINK_LIGHT.fov, spot_dropoff = LINK_LIGHT.dropoff, intensity_at_max = 0 }
+end
+
+-- An indoor zone's lights: kit.light_room's stock plan (wall lamps, downlight pools, fixtures) over the zone's plan
+-- polygon poly ({x, z} world pairs) from its floor to top; rec (the zone's room record) tells its solids' time order.
+-- Nil when the plan cannot be laid (the caller falls back to a plain grid).
+local function zone_light_room(name, rec, poly, floor_y, top)
+  if #poly < 3 then return nil end
+  local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
+  for _, q in ipairs(poly) do
+    x0, x1, z0, z1 = math.min(x0, q[1]), math.max(x1, q[1]), math.min(z0, q[2]), math.max(z1, q[2])
+  end
+  local room = { kind = "room", name = name, min = vec(x0, floor_y, z0), max = vec(x1, top, z1), floor_y = floor_y, points = poly,
+    brushes = type(rec) == "table" and rec.brushes or nil }
+  local ok, lights = ged.try(function() return kit.light_room{ room = room, name = name } end)
+  if not ok then
+    log.warn("kit.build_layout: " .. name .. "'s lights fell back to a plain grid (" .. tostring(lights and lights.message or lights) .. ").")
+    return nil
+  end
+  return lights
+end
+
 -- Lights along a link (corridors one every ~5 m).
 local function link_lights(P, gname, color)
   local l, f = P.link, P.f
@@ -5197,8 +5225,8 @@ local function link_lights(P, gname, color)
     if l.type == "road" then y = ya + (l.tunnel and 5.5 or 6) end
     local pos = f.axis == "x" and { s, y, P.c } or { P.c, y, s }
     pos[1], pos[3] = to_world(zone_rot(P.za), pos[1], pos[3])
-    lights[#lights + 1] = level.place{ kind = "light", name = gname .. "_" .. l.id .. "_light" .. i, pos = pos,
-      props = { color = color or kit.defaults.light_color, size_range = 9 }, tags = { kit = "layout", ["kit.name"] = gname .. "_" .. l.id } }
+    lights[#lights + 1] = level.place{ kind = "light", name = gname .. "_" .. l.id .. "_light" .. i, pos = pos, rot = LINK_LIGHT.rot,
+      props = link_light_props(color, H - 0.8), tags = { kit = "layout", ["kit.name"] = gname .. "_" .. l.id } }
   end
   return lights
 end
@@ -5297,7 +5325,13 @@ local function build_free_air(P, gname, open_air)
   for k = 1, n do
     local La, Ra, Lb, Rb = ends_of(k)
     if Lo.k == k then
-      local Ls, Rs = side_points(M, k, Lo.foot)
+      -- split an eighth of a metre before the flight's foot, so the bottom riser stands inside the high part and never
+      -- on (a rounding off) the split's plane (at the foot itself when the segment's end leaves no room)
+      local split = Lo.foot - (Lo.fwd and 0.125 or -0.125)
+      local lo = (k == 1) and 0.25 or 0
+      local hi = (k == n) and (M.lens[n] - 0.25) or M.lens[k]
+      if split <= lo + 0.05 or split >= hi - 0.05 then split = Lo.foot end
+      local Ls, Rs = side_points(M, k, split)
       local y0a, y1a = free_span(P, Lo, k, Lo.foot - (Lo.fwd and 0.1 or -0.1))
       local y0b, y1b = free_span(P, Lo, k, Lo.foot + (Lo.fwd and 0.1 or -0.1))
       prism("seg" .. k .. "a", { La, Ra, Rs, Ls }, Lo.fwd and y0a or y0b, Lo.fwd and y1a or y1b)
@@ -5469,7 +5503,7 @@ local function free_lights(P, gname, color)
     if l.type == "road" then y = Lo.yl + (l.tunnel and 5.5 or 6) end
     local q, d = M.pts[k], M.dirs[k]
     lights[#lights + 1] = level.place{ kind = "light", name = gname .. "_" .. l.id .. "_light" .. i, pos = { q[1] + d[1] * s, y, q[2] + d[2] * s },
-      props = { color = color or kit.defaults.light_color, size_range = 9 }, tags = { kit = "layout", ["kit.name"] = gname .. "_" .. l.id } }
+      rot = LINK_LIGHT.rot, props = link_light_props(color, H - 0.8), tags = { kit = "layout", ["kit.name"] = gname .. "_" .. l.id } }
   end
   return lights
 end
@@ -5773,7 +5807,7 @@ end
 -- One zone's detail. Returns {parts, by_part, roles, skipped, fallback, notes, brushes, style}.
 local function detail_zone(api, R, D, DK, framed)
   local PB = ged.import("kit_probe")
-  local out = { parts = 0, by_part = {}, roles = {}, skipped = 0, fallback = false, notes = {}, brushes = {} }
+  local out = { parts = 0, library = 0, primitives = 0, by_part = {}, roles = {}, skipped = 0, fallback = false, notes = {}, brushes = {} }
   local style = D.style or DETAIL_STYLE[R.pal.theme] or "industrial"
   out.style = style
   local wall_tex = R.textures and R.textures.wall or nil
@@ -5792,6 +5826,8 @@ local function detail_zone(api, R, D, DK, framed)
     local r = DK.finish(ctx)
     for _, e in ipairs(r.placed) do
       out.parts = out.parts + 1
+      -- library modules against hand-authored stand-ins (the fallback when no module fits or no library is found)
+      if e.primitive then out.primitives = out.primitives + 1 else out.library = out.library + 1 end
       out.by_part[key] = (out.by_part[key] or 0) + 1
       out.roles[e.role] = (out.roles[e.role] or 0) + 1
     end
@@ -6104,7 +6140,7 @@ local function detail_zone(api, R, D, DK, framed)
   return out
 end
 
----@kit kit.build_layout{graph, name?, lights?, strict?, force?, populate?, detail?} → layout_report — Builds a layout graph: kit.check_layout first (errors refuse; design-rule violations warn, or refuse with strict = true), then in CSG time order the zone shells (and the open-air void), every link's air, the zones' interiors (stairs, galleries, courts, cover, ...), the links' steps, ramps, landings, lifts and bridges (outside open-air layouts a bridge's deck spans a chasm cut to the sky, link.depth metres deep, default 8), details, the ground (a zone whose ground is "terrain" or "auto", kit.layout{ground}, gets kit.ground's choice: an Alpine terrain over natural ground such as isles and gardens, its spots lifted onto it), the room detail pass (detail: wall trims and pilasters, door frames, ceiling beams, railings, stair finishes, rock formations), lights, and the objectives: spawn groups, CTF flags, the KOTH hill (a Capture_Point_Handler with its trigger) and the payload cart (One Way mover on the track on any heading, Payload_Handler, checkpoints on its keyframes, each linking the attacker and defender spawns that are live while it is the target). A turned zone (rot) is built in its own frame and turned into place about the world origin; free links are built along their routes (one air prism per segment on shared mitre points, half a metre into each zone, the stair or ramp on the longest straight, door jambs set 1/16 m behind the wall planes); joins open the shared boundary. Every brush of a zone is tagged kit.zone = the zone's name (<name>_<zone id>), and that name works as a room name in kit.dress, kit.items and kit.spawn_points. Returns {name, zones[] (id, archetype, name, min, max (world bounds), outline (world plan), rot, floor_y, spots (world), brushes, room, detail), links[] (id, type, a, b, mode (classic, free or join), width, offset, a_side, b_side, path (a free link's route in world metres), length), spawns, objectives, warnings[], violations[], area, detail ({zones, parts, by_part, roles, fallback, notes}: what the detail pass placed), ground ({terrain, brush}: how many zones that asked for terrain or auto got each; such a zone's report carries ground = {mode, choice, reason, inputs, uid, cells, holes})}.
+---@kit kit.build_layout{graph, name?, lights?, strict?, force?, populate?, detail?} → layout_report — Builds a layout graph: kit.check_layout first (errors refuse; design-rule violations warn, or refuse with strict = true), then in CSG time order the zone shells (and the open-air void), every link's air, the zones' interiors (stairs, galleries, courts, cover, ...), the links' steps, ramps, landings, lifts and bridges (outside open-air layouts a bridge's deck spans a chasm cut to the sky, link.depth metres deep, default 8), details, the ground (a zone whose ground is "terrain" or "auto", kit.layout{ground}, gets kit.ground's choice: an Alpine terrain over natural ground such as isles and gardens, its spots lifted onto it), the room detail pass (detail: wall trims and pilasters, door frames, ceiling beams, railings, stair finishes, rock formations), lights, and the objectives: spawn groups, CTF flags, the KOTH hill (a Capture_Point_Handler with its trigger) and the payload cart (One Way mover on the track on any heading, Payload_Handler, checkpoints on its keyframes, each linking the attacker and defender spawns that are live while it is the target). A turned zone (rot) is built in its own frame and turned into place about the world origin; free links are built along their routes (one air prism per segment on shared mitre points, half a metre into each zone, the stair or ramp on the longest straight, door jambs set 1/16 m behind the wall planes); joins open the shared boundary. Every brush of a zone is tagged kit.zone = the zone's name (<name>_<zone id>), and that name works as a room name in kit.dress, kit.items and kit.spawn_points. Returns {name, zones[] (id, archetype, name, min, max (world bounds), outline (world plan), rot, floor_y, spots (world), brushes, room, detail), links[] (id, type, a, b, mode (classic, free or join), width, offset, a_side, b_side, path (a free link's route in world metres), length), spawns, objectives, warnings[], violations[], area, detail ({zones, parts, library, primitives, fallback_share, by_part, roles, fallback, notes}: what the detail pass placed: library modules, hand-authored stand-ins, and the share that fell back to them), ground ({terrain, brush}: how many zones that asked for terrain or auto got each; such a zone's report carries ground = {mode, choice, reason, inputs, uid, cells, holes})}.
 ---@opt graph: table — Required: a kit.layout graph (possibly edited).
 ---@opt name: string = "L" — Prefix of every part's name (and its kit.name tags).
 ---@opt lights: boolean = true — Place lights in every zone and link.
@@ -6351,7 +6387,7 @@ function kit.build_layout(t)
   -- 6b. The room detail pass, once every zone and link stands (so it sees each doorway and neighbour as built) and
   -- before the lights, spawns and population that plan around it.
   if D and I.detail_kit then
-    local sum = { zones = 0, parts = 0, by_part = {}, roles = {}, fallback = false, notes = {} }
+    local sum = { zones = 0, parts = 0, library = 0, primitives = 0, by_part = {}, roles = {}, fallback = false, notes = {} }
     for _, R in ipairs(Rs) do tag_zone(R) end
     local framed = {}
     -- (zones in an order that depends on the zones alone, lowest floor and largest plan first: a doorway two zones
@@ -6367,9 +6403,10 @@ function kit.build_layout(t)
       local R = e.R
       local zd = detail_zone(api, R, D, I.detail_kit, framed)
       for _, b in ipairs(zd.brushes) do b:tag("kit.zone", R.tag or R.name) end
-      R.detail_report = { parts = zd.parts, by_part = zd.by_part, roles = zd.roles, skipped = zd.skipped, fallback = zd.fallback, style = zd.style }
+      R.detail_report = { parts = zd.parts, library = zd.library, primitives = zd.primitives, by_part = zd.by_part, roles = zd.roles, skipped = zd.skipped, fallback = zd.fallback, style = zd.style }
       if zd.parts > 0 then sum.zones = sum.zones + 1 end
       sum.parts = sum.parts + zd.parts
+      sum.library, sum.primitives = sum.library + zd.library, sum.primitives + zd.primitives
       for k, v in pairs(zd.by_part) do sum.by_part[k] = (sum.by_part[k] or 0) + v end
       for k, v in pairs(zd.roles) do sum.roles[k] = (sum.roles[k] or 0) + v end
       if zd.fallback then sum.fallback = true end
@@ -6379,6 +6416,8 @@ function kit.build_layout(t)
         if not seen and #sum.notes < 12 then sum.notes[#sum.notes + 1] = m end
       end
     end
+    -- the share of placed detail that fell back to hand-authored primitives (0 = every part a library module)
+    sum.fallback_share = sum.parts > 0 and math.floor(sum.primitives / sum.parts * 1000 + 0.5) / 1000 or 0
     report.detail = sum
   end
   -- 7. Lights.
@@ -6397,8 +6436,12 @@ function kit.build_layout(t)
         for k, piece in ipairs((R.room and R.room.pieces) or { ccw(R.poly) }) do
           local inset = I.inset_convex(piece, 1.5)
           if inset then
-            local ls = SP.plan_lights(k == 1 and R.name or (R.name .. "_" .. k), inset, floor_y, h, sp, nil)
-            for _, l in ipairs(ls) do if (l:get("size_range") or 0) < reach then l:set("size_range", q2(reach)) end end
+            local pname = k == 1 and R.name or (R.name .. "_" .. k)
+            local ls = (not R.A.open_air) and zone_light_room(pname, R.room, piece, floor_y, R.y + R.h) or nil
+            if ls == nil then
+              ls = SP.plan_lights(pname, inset, floor_y, h, sp, nil)
+              for _, l in ipairs(ls) do if (l:get("size_range") or 0) < reach then l:set("size_range", q2(reach)) end end
+            end
             nlights = nlights + #ls
           end
         end
@@ -6411,7 +6454,13 @@ function kit.build_layout(t)
           for i, q in ipairs(inset) do local x, zz = R.W(q[1], q[2]) w[i] = { x, zz } end
           inset = w
         end
-        local lights = SP.plan_lights(R.name, inset, floor_y, h, spacing, nil)
+        local world = poly
+        if R.rot ~= 0 then
+          world = {}
+          for i, q in ipairs(poly) do local x, zz = R.W(q[1], q[2]) world[i] = { x, zz } end
+        end
+        local lights = (not R.A.open_air) and zone_light_room(R.name, R.room, world, floor_y, R.y + R.h) or nil
+        lights = lights or SP.plan_lights(R.name, inset, floor_y, h, spacing, nil)
         nlights = nlights + #lights
       end
     end

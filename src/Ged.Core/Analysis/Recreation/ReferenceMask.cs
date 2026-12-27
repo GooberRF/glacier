@@ -353,7 +353,7 @@ public sealed class RefMask
     /// of each hole into pieces without holes (they share the cut edges). <paramref name="snap"/>: a zone's own outline
     /// (polygon zones) that piece corners within 1.5 px of are moved onto, so seams follow the zone's straight edges.
     /// </summary>
-    public List<(int Zone, RefPolygon Poly)> ZonePolygons(int[] zone, double tolerancePx, int maxPerZone, bool cutHoles, IReadOnlyDictionary<int, IReadOnlyList<(double X, double Y)>>? snap = null)
+    public List<(int Zone, RefPolygon Poly)> ZonePolygons(int[] zone, double tolerancePx, int maxPerZone, bool cutHoles, IReadOnlyDictionary<int, IReadOnlyList<(double X, double Y)>>? snap = null, bool keepFreeSpace = false)
     {
         ArgumentNullException.ThrowIfNull(zone);
         int n = M.Length, w = Width, h = Height;
@@ -478,7 +478,32 @@ public sealed class RefMask
                     int a = L(x - 1, y - 1), b = L(x, y - 1), c = L(x - 1, y), d = L(x, y);
                     int distinct = 1 + (b != a ? 1 : 0) + (c != a && c != b ? 1 : 0) + (d != a && d != b && d != c ? 1 : 0);
                     return distinct >= 3;
-                }));
+                }, keepFreeSpace ? Contested(id) : null));
+            }
+
+            // Free space across which another zone lies within twice the tolerance: a thin unclaimed line (a wall, a rail)
+            // between two zones, which a simplified outline must not close.
+            Func<int, int, int, int, bool> Contested(int id)
+            {
+                int reach = (int)Math.Ceiling(2 * tolerancePx) + 1;
+                return (x, y, nx, ny) =>
+                {
+                    if (L(x, y) >= 0)
+                    {
+                        return false;
+                    }
+
+                    for (int s = 1; s <= reach; s++)
+                    {
+                        int q = L(x + (nx * s), y + (ny * s));
+                        if (q >= 0)
+                        {
+                            return zoneOf[q] != zoneOf[id];
+                        }
+                    }
+
+                    return false;
+                };
             }
 
             if (snap is not null && snap.TryGetValue(group.Key, out IReadOnlyList<(double X, double Y)>? ring))
@@ -561,17 +586,63 @@ public sealed class RefMask
     /// <summary>The outlines, largest first, simplified to <paramref name="tolerancePx"/> (holes attached to their outline).</summary>
     public List<RefPolygon> Polygons(double tolerancePx, int max = 64) => PolygonsOf(M, tolerancePx, max, null);
 
-    /// <summary>The outlines of <paramref name="m"/>; corners where <paramref name="pin"/> is true survive simplification.</summary>
-    private List<RefPolygon> PolygonsOf(bool[] m, double tolerancePx, int max, Func<int, int, bool>? pin)
+    /// <summary>
+    /// The outlines of <paramref name="m"/>; corners where <paramref name="pin"/> is true survive simplification. With
+    /// <paramref name="outsideFree"/> (true where the pixel at (x, y), looked across along the outward normal (nx, ny),
+    /// is unclaimed space with another zone close behind it), a run of outline facing such space is simplified without
+    /// pushing out into it by more than <see cref="FreeBulgePx"/> (it may cut in by the full tolerance): two zones a thin
+    /// unclaimed line apart keep that line between them.
+    /// </summary>
+    private List<RefPolygon> PolygonsOf(bool[] m, double tolerancePx, int max, Func<int, int, bool>? pin, Func<int, int, int, int, bool>? outsideFree = null)
     {
-        var loops = TraceLoops(m, Width, Height);
+        var loops = TraceLoops(m, Width, Height, pin);
         var outers = new List<(List<(double X, double Y)> P, double A)>();
         var holes = new List<List<(double X, double Y)>>();
         foreach (List<(int X, int Y)> loop in loops)
         {
             var raw = loop.Select(q => ((double)q.X, (double)q.Y)).ToList();
             bool[]? pins = pin is null ? null : loop.Select(q => pin(q.X, q.Y)).ToArray();
-            var pts = pins is not null && pins.Any(b => b) ? SimplifyPinned(raw, tolerancePx, pins) : Simplify(raw, tolerancePx);
+            List<(double X, double Y)> pts;
+            if (outsideFree is not null && tolerancePx > FreeBulgePx)
+            {
+                // Each edge's share of free space outside (the zone lies left of the walk, in picture coordinates).
+                var free = new double[loop.Count];
+                for (int i = 0; i < loop.Count; i++)
+                {
+                    (int ax, int ay) = loop[i];
+                    (int bx, int by) = loop[(i + 1) % loop.Count];
+                    int dx = Math.Sign(bx - ax), dy = Math.Sign(by - ay), n = Math.Max(Math.Abs(bx - ax), Math.Abs(by - ay)), f = 0;
+                    for (int s = 0; s < n; s++)
+                    {
+                        // the pixel across this unit edge, on the outside (right of the walk)
+                        (int px, int py) = dx != 0
+                            ? (dx > 0 ? ax + s : ax - s - 1, dx > 0 ? ay - 1 : ay)
+                            : (dy > 0 ? ax : ax - 1, dy > 0 ? ay + s : ay - s - 1);
+                        if (outsideFree(px, py, dy, -dx))
+                        {
+                            f++;
+                        }
+                    }
+
+                    free[i] = n > 0 ? (double)f / n : 0;
+                }
+
+                // Runs are split where the outline starts or stops facing such space, so each run is one or the other.
+                bool[] p2 = (bool[])(pins is not null && pins.Any(b => b) ? pins : FarPins(raw)).Clone();
+                for (int i = 0; i < loop.Count; i++)
+                {
+                    if ((free[(i + loop.Count - 1) % loop.Count] >= 0.5) != (free[i] >= 0.5))
+                    {
+                        p2[i] = true;
+                    }
+                }
+
+                pts = SimplifyPinned(raw, tolerancePx, p2, free);
+            }
+            else
+            {
+                pts = pins is not null && pins.Any(b => b) ? SimplifyPinned(raw, tolerancePx, pins) : Simplify(raw, tolerancePx);
+            }
             if (pts.Count < 3)
             {
                 continue;
@@ -726,7 +797,7 @@ public sealed class RefMask
     /// The mask's boundary loops along pixel edges (corner coordinates): outlines have positive shoelace area in image
     /// coordinates (clockwise on screen), holes negative. Diagonal touches stay separate (4-connected regions).
     /// </summary>
-    internal static List<List<(int X, int Y)>> TraceLoops(bool[] m, int w, int h)
+    internal static List<List<(int X, int Y)>> TraceLoops(bool[] m, int w, int h, Func<int, int, bool>? keepCorner = null)
     {
         bool F(int x, int y) => (uint)x < (uint)w && (uint)y < (uint)h && m[(y * w) + x];
         var edges = new List<(int Ax, int Ay, int Bx, int By)>();
@@ -804,14 +875,15 @@ public sealed class RefMask
                 e = pick;
             }
 
-            // Drop collinear corners.
+            // Drop collinear corners (except the ones asked for: a seam end on a straight run is kept, so the zones on
+            // either side split the seam at the same corners).
             var clean = new List<(int X, int Y)>();
             for (int i = 0; i < loop.Count; i++)
             {
                 (int px, int py) = loop[(i + loop.Count - 1) % loop.Count];
                 (int cx, int cy) = loop[i];
                 (int nx, int ny) = loop[(i + 1) % loop.Count];
-                if (((cx - px) * (ny - cy)) - ((cy - py) * (nx - cx)) != 0)
+                if (((cx - px) * (ny - cy)) - ((cy - py) * (nx - cx)) != 0 || (keepCorner is not null && keepCorner(cx, cy)))
                 {
                     clean.Add((cx, cy));
                 }
@@ -862,8 +934,35 @@ public sealed class RefMask
         return o;
     }
 
-    /// <summary>Douglas-Peucker on a closed loop between consecutive pinned corners (pins always kept).</summary>
-    internal static List<(double X, double Y)> SimplifyPinned(List<(double X, double Y)> p, double tol, bool[] pins)
+    /// <summary>The tolerance (px) of an outline run facing a thin unclaimed line with another zone behind it.</summary>
+    internal const double FreeBulgePx = 1.0;
+
+    /// <summary>Pins for a loop with none: its first corner and the corner farthest from it.</summary>
+    private static bool[] FarPins(List<(double X, double Y)> p)
+    {
+        var pins = new bool[p.Count];
+        int far = 0;
+        double best = -1;
+        for (int i = 1; i < p.Count; i++)
+        {
+            double d = Sq(p[i].X - p[0].X) + Sq(p[i].Y - p[0].Y);
+            if (d > best)
+            {
+                best = d;
+                far = i;
+            }
+        }
+
+        pins[0] = pins[far] = true;
+        return pins;
+    }
+
+    /// <summary>
+    /// Douglas-Peucker on a closed loop between consecutive pinned corners (pins always kept). With
+    /// <paramref name="free"/> (each edge's share of free space outside it), a run between two pins that mostly faces free
+    /// space with another zone close behind keeps to within <see cref="FreeBulgePx"/> of the true outline.
+    /// </summary>
+    internal static List<(double X, double Y)> SimplifyPinned(List<(double X, double Y)> p, double tol, bool[] pins, double[]? free = null)
     {
         int n = p.Count;
         var keep = (bool[])pins.Clone();
@@ -873,7 +972,23 @@ public sealed class RefMask
             for (int k = 0; k < idx.Count; k++)
             {
                 int a = idx[k], b = k + 1 < idx.Count ? idx[k + 1] : idx[0] + n;
-                DpMod(p, a, b, tol, keep);
+                bool facesFree = false;
+                if (free is not null)
+                {
+                    double len = 0, freeLen = 0;
+                    for (int i = a; i < b; i++)
+                    {
+                        (double x0, double y0) = p[i % n];
+                        (double x1, double y1) = p[(i + 1) % n];
+                        double l = Math.Abs(x1 - x0) + Math.Abs(y1 - y0);
+                        len += l;
+                        freeLen += l * free[i % n];
+                    }
+
+                    facesFree = len > 0 && freeLen * 2 >= len;
+                }
+
+                DpMod(p, a, b, tol, keep, facesFree);
             }
         }
         else
@@ -884,19 +999,28 @@ public sealed class RefMask
         return Enumerable.Range(0, n).Where(i => keep[i]).Select(i => p[i]).ToList();
     }
 
-    private static void DpMod(List<(double X, double Y)> p, int a, int b, double tol, bool[] keep)
+    private static void DpMod(List<(double X, double Y)> p, int a, int b, double tol, bool[] keep, bool facesFree = false)
     {
         int n = p.Count;
         (double ax, double ay) = p[a % n];
         (double bx, double by) = p[b % n];
+        // The farthest point from the chord; a tie goes to the smallest (x, y), so a seam two neighbouring zones trace in
+        // opposite directions between the same pinned ends simplifies to the same corners on both sides. A run facing a
+        // thin unclaimed line with another zone behind it keeps its outline to within FreeBulgePx (as the zone across
+        // does), so the two stay parallel across the line instead of closing it into a wedge.
         int idx = -1;
         double best = tol;
         for (int i = a + 1; i < b; i++)
         {
-            double d = SegDist(p[i % n].X, p[i % n].Y, ax, ay, bx, by);
-            if (d > best)
+            (double px, double py) = p[i % n];
+            double d = Math.Min(SegDist(px, py, ax, ay, bx, by), SegDist(px, py, bx, by, ax, ay));
+            if (facesFree)
             {
-                best = d;
+                d *= tol / FreeBulgePx;
+            }
+            if (d > best + 1e-7 || (idx >= 0 && d > best - 1e-7 && (px < p[idx % n].X || (px == p[idx % n].X && py < p[idx % n].Y))))
+            {
+                best = Math.Max(best, d);
                 idx = i;
             }
         }
@@ -904,8 +1028,8 @@ public sealed class RefMask
         if (idx >= 0)
         {
             keep[idx % n] = true;
-            DpMod(p, a, idx, tol, keep);
-            DpMod(p, idx, b, tol, keep);
+            DpMod(p, a, idx, tol, keep, facesFree);
+            DpMod(p, idx, b, tol, keep, facesFree);
         }
     }
 

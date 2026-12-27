@@ -21,7 +21,8 @@ public sealed class AssetVfs : IDisposable
 {
     private static readonly string[] MeshExtensions = { ".v3m", ".v3c", ".vcm", ".v3d", ".vfx" };
 
-    private readonly List<IAssetSource> _sources;
+    // Replaced, never changed in place, when a source is inserted: a thread still reading keeps its own complete list.
+    private List<IAssetSource> _sources;
     private IReadOnlyList<AssetCategory>? _categoriesCache;
 
     public AssetVfs(IEnumerable<IAssetSource> sources)
@@ -46,6 +47,16 @@ public sealed class AssetVfs : IDisposable
     {
         ArgumentNullException.ThrowIfNull(source);
         _sources.Insert(0, source);
+        _categoriesCache = null;
+    }
+
+    /// <summary>Inserts a mount just above the one at <paramref name="index"/> (see <see cref="GameMount.Rescan"/>).</summary>
+    internal void InsertSource(int index, IAssetSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var next = new List<IAssetSource>(_sources);
+        next.Insert(index, source);
+        _sources = next;
         _categoriesCache = null;
     }
 
@@ -272,14 +283,41 @@ public sealed class AssetVfs : IDisposable
     public IReadOnlyList<AssetCategory> GetTextureCategories() =>
         _categoriesCache ??= TextureCategoryCatalog.Build(this);
 
-    public void Rescan()
+    /// <summary>
+    /// Re-reads the loose folders (packfiles never change while mounted) and returns how many files appeared and
+    /// disappeared since they were last read. A file is counted once per folder it is in.
+    /// </summary>
+    public AssetRescanResult Rescan()
     {
+        int added = 0, removed = 0;
         foreach (IAssetSource s in _sources)
         {
+            if (s.Kind != AssetSourceKind.LooseDirectory)
+            {
+                s.Rescan();
+                continue;
+            }
+
+            var before = new HashSet<string>(s.EnumerateFiles(), StringComparer.OrdinalIgnoreCase);
             s.Rescan();
+            int kept = 0;
+            foreach (string name in s.EnumerateFiles())
+            {
+                if (before.Contains(name))
+                {
+                    kept++;
+                }
+                else
+                {
+                    added++;
+                }
+            }
+
+            removed += before.Count - kept;
         }
 
         _categoriesCache = null;
+        return new AssetRescanResult(added, removed);
     }
 
     public void Dispose()

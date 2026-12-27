@@ -134,6 +134,55 @@ public sealed class ReferencePlanTests
         }
     }
 
+    /// <summary>
+    /// ref.compare scores the floor players reach: the traced L plus a shelf 2.5 m up beside it with no way onto it (a
+    /// rock ledge outside the picture's floor). Counting every standable floor (floor = "all") the shelf is extra floor;
+    /// the default reachable floor leaves it out and matches the mask.
+    /// </summary>
+    [Fact]
+    public void Compare_Counts_The_Floor_Players_Reach()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ged-ref-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string png = Path.Combine(dir, "plan.png");
+            RefImage img = LImage();
+            File.WriteAllBytes(png, Ged.Core.IO.Tex.PngWriter.Encode(img.Width, img.Height, img.Rgba));
+            string script = $$$"""
+                local kit = ged.import("kit")
+                ref.open([[{{{png}}}]])
+                ref.calibrate{ppm = 4, origin = {0, 0}}
+                ref.mask{colors = {{128, 128, 128}}, close = 0, open = 0, fill_holes = 0, min_area = 10}
+                kit.trace{ name = "L", units = "px", regions = {
+                  { name = "arm", poly = {{20, 20}, {120, 20}, {120, 60}, {60, 60}, {60, 180}, {20, 180}}, floor = 0, height = 4 },
+                  { name = "shelf", poly = {{60, 60}, {100, 60}, {100, 100}, {60, 100}}, floor = 2.5, height = 4 } },
+                  solids = { { poly = {{30, 100}, {40, 100}, {40, 110}, {30, 110}}, top = "ceiling" } } }
+                level.player_start{ pos = {10, 1, -10}, yaw = 0 }
+                ops.build()
+                local all = ref.compare{floor = "all"}
+                local reach = ref.compare{}
+                return string.format("%s %.4f %.1f %s %.4f %.1f", all.floor, all.iou, all.extra_m2, reach.floor, reach.iou_tol, reach.extra_m2)
+                """;
+            EditorDocument doc = LevelTemplates.CreateNew(KitTestHarness.FixedDate);
+            ScriptRunResult r = ScriptTestFixture.Runner().Run(Services(doc), script, Options("compare-reach"), new ScriptLog());
+            Assert.True(r.Success, r.Error?.ToDisplayString());
+            _out.WriteLine(r.ReturnValue);
+            string[] v = r.ReturnValue!.Split(' ');
+            double N(string s) => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal("all", v[0]);
+            Assert.True(N(v[2]) > 80, "the shelf is extra floor: " + r.ReturnValue);
+            Assert.Equal("reachable", v[3]);
+            Assert.True(N(v[4]) > 0.97, r.ReturnValue);
+            Assert.True(N(v[5]) < 10, r.ReturnValue);
+            Assert.True(N(v[1]) < 0.9, r.ReturnValue);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Theory]
     [InlineData("regions = { { name = 'a', poly = {{0,0},{10,0},{10,10},{0,10}}, floor = 0 }, { name = 'b', poly = {{5,5},{15,5},{15,15},{5,15}}, floor = 0 } }", "overlap")]
     [InlineData("regions = { { name = 'a', poly = {{0,0},{10,0},{10,10},{0,10}}, floor = 0 }, { name = 'b', poly = {{11,0},{20,0},{20,10},{11,10}}, floor = 0 } }, openings = { { a = 'a', b = 'b', at = {10.5, 30} } }", "not on a wall between them")]

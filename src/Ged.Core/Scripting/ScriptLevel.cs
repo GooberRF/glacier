@@ -89,13 +89,21 @@ public sealed partial class ScriptLevel
     }
 
     /// <summary>Lua: <c>level.object(uid)</c> — the object with UID <paramref name="uid"/>, or nil (as find_uid).</summary>
-    [ScriptDoc("The level object with this UID, or nil — the handle for a uid an audit finding, a report or a log names (find_uid under another name; brushes: level.find_brush).", Example = "local o = level.object(42) if o then log.info(o.kind) end", Since = 2)]
+    [ScriptDoc("The level object with this UID, or nil — the handle for a uid an audit finding, a report or a log names (find_uid under another name; brushes: level.brush(uid)).", Example = "local o = level.object(42) if o then log.info(o.kind) end", Since = 2)]
     public ScriptObjectHandle? Object(int uid) => FindUid(uid);
 
     /// <summary>Lua: <c>level.find_brush(uid)</c> — the brush with UID <paramref name="uid"/>, or nil.</summary>
     [ScriptDoc("The brush with this UID, or nil.", Example = "local b = level.find_brush(7)")]
     public ScriptBrushHandle? FindBrush(int uid) =>
         _ctx.Brushes.FindBrush(uid) is null ? null : new ScriptBrushHandle(_ctx, uid);
+
+    /// <summary>
+    /// Lua: <c>level.brush(uid)</c> — with a number, the brush with that UID or nil (as <c>level.object(uid)</c>); with a
+    /// table, <c>level.brush{…}</c> creates a brush (<see cref="Brush(ScriptArgs)"/>).
+    /// </summary>
+    [ScriptDoc("With a number: the brush with this UID, or nil (as level.object(uid); creates nothing). With a table, level.brush{…} creates a brush.",
+        Example = "local b = level.brush(42) if b then log.info(b.texture) end", Since = 2)]
+    public ScriptBrushHandle? Brush(int uid) => FindBrush(uid);
 
     /// <summary>Lua: <c>level.place("light", x, y, z [, class_name])</c> — places a new object (undoable).</summary>
     [ScriptDoc("Places a new object of kind at (x, y, z) metres, with an optional class name, and returns it. Prefer level.place{…} for options.", Example = "level.place(\"Light\", 0, 4, 0)")]

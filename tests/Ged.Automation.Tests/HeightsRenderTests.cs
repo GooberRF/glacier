@@ -36,6 +36,8 @@ public sealed class HeightsRenderTests
           { name = "loft", poly = {{0, 30}, {14, 30}, {14, 38}, {0, 38}}, floor = 3.3, ceiling = 7 },
         } }
         level.player_start{ pos = {10, 1, 10}, yaw = 0 }
+        -- the ledge has no way up: a spawn on it makes it floor players reach
+        level.place{ kind = "respawn", pos = {35, 4.3, 10} }
         return "ok"
         """;
 
@@ -212,5 +214,71 @@ public sealed class HeightsRenderTests
         Assert.Contains(conns, c => c.EndsWith(" 3.00 true", StringComparison.Ordinal));
         Assert.Contains(conns, c => c.EndsWith(" 0.30 false", StringComparison.Ordinal));
         File.Copy(dir.File("heights_check.png"), Path.Combine(ArtifactsDir, "heights_check.png"), overwrite: true);
+    }
+
+    /// <summary>
+    /// --range fixes the heights colour bar; --region frames exactly the region (no hidden margin; plans too, even where
+    /// the region reaches past the slice's geometry); --margin adds a margin on request; the text output prints the framing.
+    /// </summary>
+    [Fact]
+    public async Task Heights_Range_And_Region_Framing_Are_Exact()
+    {
+        using GraphicsDevice? gd = TryDevice();
+        if (gd is null)
+        {
+            return;
+        }
+
+        using var dir = new TempDir();
+        string level = dir.File("heights.rfl");
+        File.WriteAllText(dir.File("heights.lua"), Level);
+        CliEnvironment env = Env(gd);
+        (int code, string o, string e) = await CliTests.Cli(env, "run", dir.File("heights.lua"), "--out", level);
+        Assert.True(code == 0, o + e);
+
+        // The colour bar: the reachable floor's own range, or the one asked for.
+        string top = dir.File("range.png");
+        (code, o, e) = await CliTests.Cli(env, "render", level, "--out", top, "--view", "top", "--mode", "heights", "--range=-1,4", "--json");
+        Assert.True(code == 0, o + e);
+        JsonNode heights = JsonNode.Parse(o)!["result"]!["heights"]!;
+        Assert.Equal(-1, D(heights["range"]![0]), 3);
+        Assert.Equal(4, D(heights["range"]![1]), 3);
+        Assert.Equal("range", heights["rangeSource"]!.GetValue<string>());
+        Assert.Equal("reachable", heights["floor"]!.GetValue<string>());
+        (code, _, _) = await CliTests.Cli(env, "render", level, "--out", dir.File("x.png"), "--view", "top", "--range=-1,4");
+        Assert.NotEqual(0, code); // range without heights
+        (code, _, _) = await CliTests.Cli(env, "render", level, "--out", dir.File("x.png"), "--view", "top", "--mode", "heights", "--range", "4,-1");
+        Assert.NotEqual(0, code); // max under min
+
+        // A region is framed exactly: the image covers the region, edge to edge, on a top view and on a plan whose slice
+        // has geometry in only part of it.
+        foreach (string[] view in new[] { new[] { "--view", "top" }, new[] { "--plan", "--y", "0" } })
+        {
+            (code, o, e) = await CliTests.Cli(env, new[] { "render", level, "--out", dir.File("region.png") }.Concat(view)
+                .Concat(new[] { "--region=-30,-5,-30,50,10,45", "--json" }).ToArray());
+            Assert.True(code == 0, o + e);
+            JsonNode r = JsonNode.Parse(o)!["result"]!;
+            double wpp = D(r["worldPerPixel"]);
+            JsonNode iw = r["imageWorld"]!;
+            _out.WriteLine($"{string.Join(" ", view)}: {r["width"]}x{r["height"]} wpp {wpp} imageWorld {iw.ToJsonString()} margin {r["margin"]}");
+            Assert.Equal(0, D(r["margin"]), 6);
+            Assert.InRange(D(iw["min"]![0]), -30 - wpp, -30 + wpp);
+            Assert.InRange(D(iw["max"]![0]), 50 - wpp, 50 + wpp);
+            Assert.InRange(D(iw["min"]![2]), -30 - wpp, -30 + wpp);
+            Assert.InRange(D(iw["max"]![2]), 45 - wpp, 45 + wpp);
+            Assert.Equal(-30, D(r["origin"]![0]), 1);
+            Assert.Equal(45, D(r["origin"]![2]), 1);
+        }
+
+        // --margin 0.1 adds 10 % of the region's size on each side, and the text output states the framing.
+        (code, o, e) = await CliTests.Cli(env, "render", level, "--out", dir.File("margin.png"), "--view", "top", "--region=-30,-5,-30,50,10,45", "--margin", "0.1", "--json");
+        Assert.True(code == 0, o + e);
+        JsonNode m = JsonNode.Parse(o)!["result"]!;
+        Assert.InRange(D(m["imageWorld"]!["min"]![0]), -38 - D(m["worldPerPixel"]), -38 + D(m["worldPerPixel"]));
+        Assert.InRange(D(m["imageWorld"]!["max"]![2]), 52.5 - D(m["worldPerPixel"]), 52.5 + D(m["worldPerPixel"]));
+        (code, o, e) = await CliTests.Cli(env, "render", level, "--out", dir.File("text.png"), "--view", "top", "--region=-30,-5,-30,50,10,45");
+        Assert.True(code == 0, o + e);
+        Assert.Contains("framing: region, margin 0;", o, StringComparison.Ordinal);
+        Assert.Contains("image covers (-30, ", o, StringComparison.Ordinal);
     }
 }

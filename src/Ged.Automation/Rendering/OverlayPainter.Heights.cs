@@ -275,6 +275,8 @@ internal sealed partial class OverlayPainter
         var result = new RenderHeightsDto
         {
             Range = new[] { hl.Min, hl.Max },
+            RangeSource = hl.RangeFixed ? "range" : "floor",
+            Floor = r.Floor,
             Colormap = HeightsLayer.ColormapText,
             ContourStep = hl.ContourStep,
             Lowest = HeightsLayer.Point(r.Lowest),
@@ -292,8 +294,9 @@ internal sealed partial class OverlayPainter
                 (double ax, double az) = d.Points[k];
                 (double bx, double bz) = d.Points[k + 1];
                 (double nx, double nz) = d.LowSide[k];
-                if (Px(ax, d.High, az) is not Vector2 pa || Px(bx, d.High, bz) is not Vector2 pb
-                    || Px(ax + nx, d.High, az + nz) is not Vector2 pn)
+                double high = k < d.SegmentHigh.Count ? d.SegmentHigh[k] : d.High;
+                if (Px(ax, high, az) is not Vector2 pa || Px(bx, high, bz) is not Vector2 pb
+                    || Px(ax + nx, high, az + nz) is not Vector2 pn)
                 {
                     continue;
                 }
@@ -312,7 +315,7 @@ internal sealed partial class OverlayPainter
                 foreach (float f in new[] { 0.25f, 0.5f, 0.75f })
                 {
                     Vector2 q = Vector2.Lerp(pa, pb, f) - (low * probe);
-                    seen += FloorNear(hl, q, d.High, 0.35) ? 1 : 0;
+                    seen += FloorNear(hl, q, high, 0.35) ? 1 : 0;
                 }
 
                 if (seen < 2)

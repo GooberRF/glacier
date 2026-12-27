@@ -438,6 +438,12 @@
           "description": "Frame on one object or brush.",
           "minimum": 0
         },
+        "margin": {
+          "type": "number",
+          "description": "Margin per side, fraction of the frame (region: 0, else 0.05).",
+          "minimum": 0,
+          "maximum": 1
+        },
         "overlays": {
           "type": "string",
           "description": "Comma list of grid, scale, objects, labels, links, holes (leak check), legend, heights; or none. Default: grid,scale,objects,labels,links,legend."
@@ -455,6 +461,15 @@
             "heights"
           ],
           "default": "lit"
+        },
+        "range": {
+          "type": "array",
+          "description": "heights: colour bar min, max (m).",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "size": {
           "type": "string",
@@ -558,6 +573,12 @@
           "description": "Frame on one object or brush.",
           "minimum": 0
         },
+        "margin": {
+          "type": "number",
+          "description": "Margin per side, fraction of the frame (region: 0, else 0.05).",
+          "minimum": 0,
+          "maximum": 1
+        },
         "overlays": {
           "type": "string",
           "description": "Comma list of grid, scale, objects, labels, links, holes (leak check), legend, heights, icons (editor object icons; off by default in iso/camera); or none. Default: none."
@@ -575,6 +596,15 @@
             "heights"
           ],
           "default": "lit"
+        },
+        "range": {
+          "type": "array",
+          "description": "heights: colour bar min, max (m).",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "size": {
           "type": "string",
@@ -670,7 +700,7 @@
   {
     "name": "reference_edit",
     "title": "Reference edit",
-    "description": "add: store the image's crop (x, y, w, h px; snap moves it onto the panel frame) as reference id, with its area and notes. camera: set the camera reference_compare renders from: camera + look, or heading / pitch; move (forward, right, up m) and turn (heading, pitch deg) nudge it; hfov (default 90); eye_height (m above the floor under it). Marks in picture fractions give an estimate: horizon = pitch and roll, vp + vp_dir = heading, object (x, base, top, metres) = eye height, measure (x, base, top...) = heights in m; apply_estimate applies it; ignore (x, y, w, h) masks a weapon or caption. Writes only the reference set. Instant.",
+    "description": "add: store the image's crop as reference id, with its area and notes. camera: set the camera reference_compare renders from (camera + look, or heading / pitch; move and turn nudge it). Marks in picture fractions give an estimate: horizon = pitch and roll, vp + vp_dir = heading, object = eye height, measure = heights in m; apply_estimate applies it; ignore masks a weapon or caption. Writes only the reference set. Instant.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1026,7 +1056,7 @@
   {
     "name": "lint",
     "title": "Lint",
-    "description": "Runs the editor's linter on the open level: broken links, missing spawns, budget overruns, leaks, missing assets, each with a severity, message, UID and position. Errors come first; up to 100 findings are listed; info findings of category outOfNorm are corpus-norms design hints, never failures. Fast (skips the leak and norms checks on a preview build). Fix errors before handing back.",
+    "description": "Runs the editor's linter on the open level: broken links, missing spawns, budget overruns, leaks, missing assets, each with a severity, message, UID, position and stable keys (code, id). Errors come first; up to 100 findings are listed; info findings of category outOfNorm are corpus-norms design hints, never failures. Fast (skips the leak and norms checks on a preview build). Fix errors before handing back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1127,7 +1157,8 @@
             "item_report",
             "setpieces",
             "purpose",
-            "locations"
+            "locations",
+            "lighting"
           ]
         },
         "p": {
@@ -1481,6 +1512,95 @@
     }
   },
   {
+    "name": "dependencies",
+    "title": "Dependencies",
+    "description": "Every texture, mesh, sound and other file the open level references, missing ones first: stock (every player has it), custom (players need it with the level) or missing, its file or packfile, and how many places use it. Needs the RF install to look files up. Instant. Fix missing files, then package_level.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "texture, mesh, sound, animation, or one exact kind."
+        },
+        "status": {
+          "type": "string",
+          "description": "Only these.",
+          "enum": [
+            "stock",
+            "custom",
+            "missing"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "At most this many (default 200).",
+          "minimum": 1,
+          "maximum": 5000,
+          "default": 200
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Dependencies",
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "refresh_assets",
+    "title": "Refresh assets",
+    "description": "Call this after a texture or mesh was put in the RF install's user_maps folders, so list_textures, builds and renders use it. Counts the files added and removed since the folders were last read. Instant.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Refresh assets",
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "package_level",
+    "title": "Package level",
+    "description": "Writes a level packfile: the saved level plus the custom files it references; game files are left out. Unsaved changes are saved first, like save_level. Default: <level>.vpp beside the level; replacing any other file needs destructive actions, and inside the RF install only user_maps is allowed. dry_run writes nothing and lists the same files. Check dropped before sharing. Seconds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "out": {
+          "type": "string",
+          "description": "The .vpp to write instead."
+        },
+        "exclude": {
+          "type": "array",
+          "description": "File names to leave out.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "List only.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Package level",
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
     "name": "module_library",
     "title": "Module library",
     "description": "Modules are recurring detail pieces harvested from released levels (pilaster, trims, frames, beam, railing, catwalk, stairs, pipe, machinery, rock...) with an anchor frame, stretch axes, repeating units, styles and a score. Without id: stats and the best matches. With id: the full entry. Needs no level; a missing library answers available=false.",
@@ -1532,10 +1652,15 @@
   {
     "name": "harvest_modules",
     "title": "Harvest modules",
-    "description": "Reads library/sources.json's levels, or one level/packfile (source + group), read-only, and writes the library (index.json + one .rfg per module) to out, inside the allowed folders and outside every source folder. Deterministic. Seconds per level. Next: module_library.",
+    "description": "Reads the RF install's stock level packfiles (stock), library/sources.json's levels, or one level/packfile (source + group), read-only, and writes the library (index.json + one .rfg per module) to out, inside the allowed folders and outside every source folder. Deterministic. Seconds per level. Next: module_library.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "stock": {
+          "type": "boolean",
+          "description": "The RF install's levels*.vpp into group stock.",
+          "default": false
+        },
         "source": {
           "type": "string",
           "description": "One .rfl or .vpp instead of the manifest."

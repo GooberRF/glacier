@@ -172,6 +172,56 @@ public sealed class ScriptKitCore
         return new Dictionary<string, object?>(StringComparer.Ordinal) { ["faces"] = (double)faces, ["brushes"] = (double)brushes };
     }
 
+    /// <summary>The detail budget's ledger (kit.lua): the faces of every brush in the level.</summary>
+    public double LevelFaces()
+    {
+        int faces = 0;
+        foreach (Brush b in _ctx.Brushes.Brushes)
+        {
+            faces += b.Geometry.Faces.Count;
+        }
+
+        return faces;
+    }
+
+    /// <summary>
+    /// The organic budget's estimate (kit_rock.lua): the total face count of the convex hulls of these point lists
+    /// ({{x, y, z}...} each), built as level.brushes_from_points builds the kit's rock (snapped to 1/256 m), without
+    /// adding anything to the level. A list that gives no hull counts 0.
+    /// </summary>
+    public double HullFaces(ScriptArgs hulls)
+    {
+        var p = new Editing.Organic.HullBrushParams { Snap = 1.0 / 256 };
+        int faces = 0;
+        var pts = new List<Editing.Organic.Vec3d>();
+        foreach (object? h in hulls.Items)
+        {
+            _ctx.Cancellation.ThrowIfCancellationRequested();
+            if (h is not ScriptArgs list)
+            {
+                continue;
+            }
+
+            pts.Clear();
+            foreach (object? q in list.Items)
+            {
+                if (q is ScriptArgs v && v.Items.Count >= 3)
+                {
+                    pts.Add(new Editing.Organic.Vec3d(Num(v.Items[0]), Num(v.Items[1]), Num(v.Items[2])));
+                }
+            }
+
+            if (pts.Count >= 4 && Editing.Organic.HullBrush.Hull(pts, p.Snap, p.TileMetres, p.Strict, out _) is { } hull)
+            {
+                faces += hull.Faces.Count;
+            }
+        }
+
+        return faces;
+
+        static double Num(object? o) => Convert.ToDouble(o, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Plans kit.spawn_points (see kit_items.lua): positions, headings and the report.</summary>
     public Dictionary<string, object?> SpawnPlan(ScriptArgs args)
     {

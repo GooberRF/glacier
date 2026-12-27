@@ -88,6 +88,24 @@ public sealed class RenderMountCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// Drops the cached mount, so the next render mounts the install afresh. Needed after a file was overwritten in
+    /// place: that changes no folder time, so the key alone would keep the old texture traits.
+    /// </summary>
+    public void Invalidate()
+    {
+        _gate.Wait();
+        try
+        {
+            _entry?.Dispose();
+            _entry = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     internal void Release() => _gate.Release();
 
     /// <summary>

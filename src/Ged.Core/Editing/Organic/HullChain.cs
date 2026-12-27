@@ -51,6 +51,14 @@ public sealed class TubeOptions
     /// <summary>The random seed.</summary>
     public long Seed { get; init; } = 1;
 
+    /// <summary>
+    /// False (the default): a climbing leg keeps a level landing at every end that turns. True: a turn between two legs
+    /// that climb the same way carries the grade through (the floor of the two segments beside the turn is a twisted
+    /// pair of triangles, as a spiral ramp's); a level landing stays where the climb levels out or reverses, and at a
+    /// turn too gentle (or too steep) to fold the floor clearly.
+    /// </summary>
+    public bool ContinuousClimbs { get; init; }
+
     /// <summary>The walkability limits.</summary>
     public WalkLimits Limits { get; init; } = new();
 
@@ -78,7 +86,9 @@ public sealed class TubeOptions
 /// <para>
 /// Floors: a ring's two floor corners sit at its station's floor height, which runs linearly along each
 /// leg, so a level leg has one exact horizontal floor plane and a climbing leg a smooth slope (at most
-/// <c>max_slope</c>) whose facets each belong to one brush and meet the next on exact shared edges (W6).
+/// <c>max_slope</c>) whose facets each belong to one brush and meet the next on exact shared edges (W6). With
+/// <see cref="TubeOptions.ContinuousClimbs"/>, a turn between two legs climbing the same way keeps the grade: the two
+/// segments beside it get a twisted floor of two triangles each (every fold clearly above the near-flat limit).
 /// Every hull is verified before it is placed — convex and planar, every face fitted by the compiler's own
 /// plane code within half its band (<see cref="CompilerFit"/>), rings that do not cross, a walkway of the
 /// clear width inside its floor, the headroom over that walkway, and the near-coplanar audit
@@ -153,6 +163,9 @@ public static class HullChain
         public double H;
         public int Leg;
         public bool PathPoint;
+
+        /// <summary>The path point this station sits on (-1 between path points).</summary>
+        public int Point = -1;
     }
 
     private enum Failure
@@ -172,6 +185,24 @@ public static class HullChain
     public static TubeResult? Build(TubeOptions o, out GeoEditError? error)
     {
         ArgumentNullException.ThrowIfNull(o);
+
+        // With continuous climbs, a turn whose twisted floor would fold too little (or too steeply), or whose segments
+        // cannot be placed, gets its level landing back and the chain is planned again (each turn at most once).
+        var landed = new HashSet<int>();
+        while (true)
+        {
+            TubeResult? result = BuildOnce(o, landed, out error, out int bend);
+            if (bend < 0 || !landed.Add(bend))
+            {
+                return result;
+            }
+        }
+    }
+
+    /// <summary>One planning and building pass; <paramref name="retryBend"/> names a continuous turn that needs its landing back (else -1).</summary>
+    private static TubeResult? BuildOnce(TubeOptions o, HashSet<int> landed, out GeoEditError? error, out int retryBend)
+    {
+        retryBend = -1;
         error = Validate(o);
         if (error is not null)
         {
@@ -248,6 +279,20 @@ public static class HullChain
 
         double TurnAt(int i) => closed && (i == 0 || i == m - 1) ? path.ClosedTurn() : path.Turn(i);
 
+        // A continuous turn: an inner point between two legs that climb the same way (not one given its landing back).
+        bool Continuous(int i)
+        {
+            if (!o.ContinuousClimbs || closed || i <= 0 || i >= m - 1 || landed.Contains(i))
+            {
+                return false;
+            }
+
+            int before = Math.Sign(path.Points[i].Y - path.Points[i - 1].Y), after = Math.Sign(path.Points[i + 1].Y - path.Points[i].Y);
+            return before != 0 && before == after;
+        }
+
+        bool LandingAt(int i) => TurnAt(i) > 1e-6 && !Continuous(i);
+
         // ---- legs: segment counts -------------------------------------------------------------------
         // A sloped leg's floor is ONE exact plane: its stations sit at exact multiples of the leg's grid
         // delta (the end point moves by at most a few millimetres so the delta divides evenly), and the climb
@@ -259,7 +304,7 @@ public static class HullChain
         var legLanding = new (bool Start, bool End)[legs];
         for (int pass = 0; ; pass++)
         {
-            error = PlanLegs(path, o, lim, closed, TurnAt, Reach, legN, legLanding);
+            error = PlanLegs(path, o, lim, TurnAt, LandingAt, Reach, legN, legLanding);
             if (error is not null)
             {
                 return null;
@@ -340,8 +385,39 @@ public static class HullChain
                     H = cave ? path.Interpolate(o.Heights, along) : o.Heights[0],
                     Leg = j,
                     PathPoint = pathPoint,
+                    Point = pathPoint ? pointIndex : -1,
                 });
             }
+        }
+
+        // The stations on continuous turns, each checked on its nominal floor before anything is built.
+        var turns = new List<int>();
+        for (int s = 0; s < stations.Count; s++)
+        {
+            if (stations[s].Point >= 0 && Continuous(stations[s].Point))
+            {
+                turns.Add(s);
+                if (!FoldsCleanly(stations, s, ff, lim.MaxSlope))
+                {
+                    retryBend = stations[s].Point;
+                    error = new GeoEditError($"the climb cannot carry its grade through the turn at point {retryBend + 1}.", null);
+                    return null;
+                }
+            }
+        }
+
+        // The continuous turn a failed segment touches (its two segments and the ones beside them), else -1.
+        int TurnNear(int segment)
+        {
+            foreach (int s in turns)
+            {
+                if (segment >= s - 2 && segment <= s + 1)
+                {
+                    return stations[s].Point;
+                }
+            }
+
+            return -1;
         }
 
         double? topY = cave ? null : OrganicPath.RoundQ(path.Points.Max(p => p.Y) + o.Heights[0]);
@@ -437,6 +513,7 @@ public static class HullChain
             if (!done)
             {
                 error = FailureError(g + 1, (wallClash ?? last)!.Value, clear, lim.MinHeadroom, cave);
+                retryBend = TurnNear(g);
                 return null;
             }
         }
@@ -463,7 +540,7 @@ public static class HullChain
     }
 
     /// <summary>Segments and landings per leg (errors name the leg and what to change).</summary>
-    private static GeoEditError? PlanLegs(OrganicPath path, TubeOptions o, WalkLimits lim, bool closed, Func<int, double> turnAt, Func<int, double> reach,
+    private static GeoEditError? PlanLegs(OrganicPath path, TubeOptions o, WalkLimits lim, Func<int, double> turnAt, Func<int, bool> landingAt, Func<int, double> reach,
         int[] legN, (bool Start, bool End)[] legLanding)
     {
         for (int j = 0; j < path.Legs; j++)
@@ -502,8 +579,9 @@ public static class HullChain
             // A sloped leg keeps a level landing (one segment at the bend's height) at each end that turns, so
             // every segment touching a bend has a flat floor: a sloped floor between two differently oriented
             // rings would be a twisted, folded quad. The climb between the landings splits into equal whole
-            // grid steps, so its floor is one exact plane.
-            bool startLanding = turnAt(j) > 1e-6, endLanding = turnAt(j + 1) > 1e-6;
+            // grid steps, so its floor is one exact plane. A continuous turn (TubeOptions.ContinuousClimbs) has no
+            // landing: its two segments take that twisted floor, checked before it is built (FoldsCleanly).
+            bool startLanding = landingAt(j), endLanding = landingAt(j + 1);
             int landings = (startLanding ? 1 : 0) + (endLanding ? 1 : 0);
             long units = (long)Math.Round(Math.Abs(dy) / OrganicPath.G);
             bool Fits(int n) => n > landings && n <= most && units % (n - landings) == 0
@@ -546,6 +624,76 @@ public static class HullChain
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The least fold (degrees) a continuous turn's nominal floor faces may make with each other and with the floors beside
+    /// them: a little over <see cref="HullAudit.FoldDegrees"/>. The floor corners' roughness moves a fold by a few per cent;
+    /// a segment whose real hull still folds near-flat fails its own audit, and the turn gets its landing back.
+    /// </summary>
+    private const double TurnFoldDegrees = 1.2 * HullAudit.FoldDegrees;
+
+    /// <summary>
+    /// Whether the twisted floor around the continuous turn at station <paramref name="s"/> folds cleanly: on the nominal
+    /// floor corners (no roughness) of the two segments beside it and their neighbours, every two floor faces that share
+    /// an edge are exactly coplanar or fold by at least <see cref="TurnFoldDegrees"/>, and no face is steeper than
+    /// <paramref name="maxSlope"/>.
+    /// </summary>
+    private static bool FoldsCleanly(List<Station> stations, int s, double ff, double maxSlope)
+    {
+        double minCos = Math.Cos(TurnFoldDegrees * Math.PI / 180);
+        double slopeCos = Math.Cos(Math.Atan(maxSlope));
+        var faces = new List<Vec3d[]>();
+        for (int g = Math.Max(0, s - 2); g <= Math.Min(stations.Count - 2, s + 1); g++)
+        {
+            faces.AddRange(NominalFloor(stations[g], stations[g + 1], ff));
+        }
+
+        var normals = faces.Select(f => Up(f[1].Sub(f[0]).Cross(f[2].Sub(f[0])).Normalized())).ToList();
+        for (int i = 0; i < faces.Count; i++)
+        {
+            if (normals[i].Y < slopeCos - 1e-9)
+            {                return false;
+            }
+
+            for (int j = i + 1; j < faces.Count; j++)
+            {
+                if (faces[i].Count(p => faces[j].Contains(p)) < 2)
+                {
+                    continue;
+                }
+
+                double c = normals[i].Dot(normals[j]);
+                bool coplanar = faces[j].All(p => Math.Abs(normals[i].Dot(p.Sub(faces[i][0]))) <= 1e-6);
+                if (!coplanar && c > minCos)
+                {                    return false;
+                }
+            }
+        }
+
+        return true;
+
+        static Vec3d Up(Vec3d n) => n.Y < 0 ? n.Scale(-1) : n;
+    }
+
+    /// <summary>
+    /// The floor between two stations from their nominal floor corners (station ± floor half-width along the ring): one
+    /// quad when the four corners are coplanar, else the two triangles of the lower diagonal (the floor a convex hull of
+    /// the corners has).
+    /// </summary>
+    private static List<Vec3d[]> NominalFloor(Station a, Station b, double ff)
+    {
+        Vec3d a0 = a.S.Sub(a.R.Scale(ff * a.W)), a2 = a.S.Add(a.R.Scale(ff * a.W));
+        Vec3d b0 = b.S.Sub(b.R.Scale(ff * b.W)), b2 = b.S.Add(b.R.Scale(ff * b.W));
+        Vec3d n = a2.Sub(a0).Cross(b0.Sub(a0)).Normalized();
+        if (Math.Abs(n.Dot(b2.Sub(a0))) <= 1e-6)
+        {
+            return new List<Vec3d[]> { new[] { a0, a2, b2, b0 } };
+        }
+
+        return a0.Y + b2.Y <= a2.Y + b0.Y
+            ? new List<Vec3d[]> { new[] { a0, a2, b2 }, new[] { a0, b2, b0 } }
+            : new List<Vec3d[]> { new[] { a0, a2, b0 }, new[] { a2, b2, b0 } };
     }
 
     /// <summary>

@@ -329,7 +329,7 @@ public sealed class KitPopulationGateTests
         if (!name.StartsWith("kit-", StringComparison.Ordinal))
         {
             // The examples keep their own lights and spawns; the gametype layouts use the kit's.
-            Assert.InRange(m.Lights100, 1.0, 6.0);             // lights per 100 m² (G18 >= 1.0)
+            Assert.InRange(m.Lights100, 1.0, 9.5);             // lights per 100 m² (G18 >= 1.0; retail dm p5-p95 0.9-9.7)
             Assert.True(m.SpawnNnMin >= 5, $"{name}: spawns {m.SpawnNnMin:0.0} m apart");
         }
     }
@@ -401,7 +401,7 @@ public sealed class KitPopulationGateTests
         AssertLintClean(run);
         PopulationMetrics.Report m = new PopulationMetrics(Sealed(doc, sharedBsp: true)).Measure(doc);
         _out.WriteLine($"{name} (tables): {m}");
-        Assert.InRange(m.Clutter100, 0.7, 4.5);                // clutter (fixtures + props): target 0.7-2.5 plus one fixture per light
+        Assert.InRange(m.Clutter100, 0.7, 7.0);                // clutter (fixtures + props): target 0.7-2.5 plus one fixture per wall lamp and ceiling light
         Assert.InRange(m.Dressing100, 5, 14);
         var tables = Ged.Core.Tables.GameCatalogs.Load(vfs);
         Assert.All(doc.Objects.Where(o => o.Kind == LevelObjectKind.Clutter),

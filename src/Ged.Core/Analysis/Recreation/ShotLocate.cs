@@ -73,18 +73,42 @@ public sealed class ShotScene
 {
     private readonly SpaceSampler _s;
 
-    private ShotScene(SpaceSampler s) => _s = s;
+    // Per kept face: a show-sky face (the game draws the sky room there).
+    private readonly bool[] _sky;
+
+    private ShotScene(SpaceSampler s, bool[] sky)
+    {
+        _s = s;
+        _sky = sky;
+    }
 
     /// <summary>The faces the scene casts against.</summary>
     public int FaceCount => _s.FaceCount;
 
     /// <summary>Builds the ray scene of compiled geometry.</summary>
-    public static ShotScene Of(Geometry geo, CancellationToken ct) => new(SpaceSampler.Build(geo, ct));
+    public static ShotScene Of(Geometry geo, CancellationToken ct)
+    {
+        SpaceSampler s = SpaceSampler.Build(geo, ct);
+        var sky = new bool[s.Faces.Count];
+        for (int i = 0; i < sky.Length; i++)
+        {
+            int src = s.Faces[i].Source;
+            sky[i] = src >= 0 && src < geo.Faces.Count && (((FaceFlags)geo.Faces[src].Flags) & FaceFlags.ShowSky) != 0;
+        }
+
+        return new ShotScene(s, sky);
+    }
+
+    /// <summary>True when the first face along the ray is a show-sky face (the sky is seen there).</summary>
+    internal bool HitsSky(Vec3d o, Vec3d d, double max = 400) =>
+        _s.Cast(o, d, max, SpaceSampler.HitFilter.Any, out int face) is not null && face >= 0 && face < _sky.Length && _sky[face];
 
     /// <summary>The nearest hit along a unit ray: distance, face normal and whether a floor/ceiling/wall.</summary>
-    public (double T, Vec3d Normal)? Cast(Vec3d o, Vec3d d, double max = 400)
+    public (double T, Vec3d Normal)? Cast(Vec3d o, Vec3d d, double max = 400) =>
+        CastHit(_s.Cast(o, d, max, SpaceSampler.HitFilter.Any, out int face), face, d);
+
+    private (double T, Vec3d Normal)? CastHit(double? t, int face, Vec3d d)
     {
-        double? t = _s.Cast(o, d, max, SpaceSampler.HitFilter.Any, out int face);
         if (t is not double tt || face < 0)
         {
             return null;
@@ -120,6 +144,7 @@ public sealed class ShotScene
             W = w;
             H = h;
             Depth = new float[w * h];
+            Sky = new bool[w * h];
             Nx = new float[w * h];
             Ny = new float[w * h];
             Nz = new float[w * h];
@@ -131,6 +156,9 @@ public sealed class ShotScene
         public int H { get; }
 
         public float[] Depth { get; }
+
+        /// <summary>True where the cell sees a show-sky face (open sky in the game; set by <see cref="ShotScene.Perspective"/>).</summary>
+        public bool[] Sky { get; }
 
         public float[] Nx { get; }
 
@@ -206,7 +234,10 @@ public sealed class ShotScene
             for (int c = 0; c < w; c++)
             {
                 Vec3d d = pose.Ray(c + 0.5, r + 0.5, w, h);
-                v.Set((r * w) + c, Cast(o, d), o, d);
+                int i = (r * w) + c;
+                double? t = _s.Cast(o, d, 400, SpaceSampler.HitFilter.Any, out int face);
+                v.Set(i, CastHit(t, face, d), o, d);
+                v.Sky[i] = t is not null && face >= 0 && face < _sky.Length && _sky[face];
             }
         });
         return v;
@@ -416,7 +447,11 @@ public sealed class ShotScene
     /// <summary>One located pose and its score.</summary>
     public readonly record struct Candidate(ShotPose Pose, double Score, double Floor);
 
-    /// <summary>The search space: an x/z box (null = the whole floor), position step, eye height and pitch range.</summary>
+    /// <summary>
+    /// The search space: an x/z box (null = the whole floor), position step, eye height, pitch range, and the floor heights
+    /// searched: <paramref name="Floor"/> = a band {low, high} of floor y (null = every height), <paramref name="Reach"/> =
+    /// which floor points a player stands on (null = every walkable top).
+    /// </summary>
     public sealed record SearchOptions(
         (double X0, double Z0, double X1, double Z1)? Box,
         double Step,
@@ -426,10 +461,14 @@ public sealed class ShotScene
         int Keep,
         double? YawHint,
         double YawRange,
-        double? FloorY);
+        (double Low, double High)? Floor,
+        Func<Vec3d, bool>? Reach = null);
 
-    /// <summary>Statistics of a search.</summary>
-    public sealed record SearchStats(int Positions, int Refined, double Seconds, string Note);
+    /// <summary>Statistics of a search: positions searched, poses refined, seconds, a note, and the best pose per storey.</summary>
+    public sealed record SearchStats(int Positions, int Refined, double Seconds, string Note, IReadOnlyList<Candidate>? Storeys = null, int Unreached = 0);
+
+    /// <summary>Floors within this height (m) of each other are one storey in the per-storey reading.</summary>
+    public const double StoreyBand = 1.0;
 
     /// <summary>
     /// Finds the poses whose ray-cast edges best match the screenshot. Coarse: every floor position of the box at
@@ -442,9 +481,12 @@ public sealed class ShotScene
         const double CoarseStep = 2;
         const double Top = 51;
 
-        // walkable positions
+        // walkable positions: eye height over floor a player stands on (when the level has stand points), in the box and
+        // the floor band
         _s.MeasureHeadroom(o.Step, 400_000, Math.Max(1, Environment.ProcessorCount / 2));
         var pos = new List<Vec3d>();
+        int unreached = 0;
+        bool InBand(double y) => o.Floor is not { } band || (y >= band.Low && y <= band.High);
         foreach (SpaceSampler.Sample s in _s.Samples)
         {
             if (!s.Valid || (s.Headroom < o.Eye + 0.3 && !s.OpenSky))
@@ -457,8 +499,14 @@ public sealed class ShotScene
                 continue;
             }
 
-            if (o.FloorY is double fy && Math.Abs(s.P.Y - fy) > 0.75)
+            if (!InBand(s.P.Y))
             {
+                continue;
+            }
+
+            if (o.Reach is { } reach && !reach(s.P))
+            {
+                unreached++;
                 continue;
             }
 
@@ -512,18 +560,33 @@ public sealed class ShotScene
             coarse[i] = best;
         });
 
-        // the best distinct coarse poses
+        // the best distinct coarse poses: first the best on each storey (up to three, so a storey that looks alike is
+        // refined and compared too), then the best of the rest
         var seeds = new List<Candidate>();
-        foreach (Candidate c in coarse.Where(c => !double.IsNegativeInfinity(c.Score)).OrderByDescending(c => c.Score))
+        List<Candidate> ranked = coarse.Where(c => !double.IsNegativeInfinity(c.Score)).OrderByDescending(c => c.Score).ToList();
+        foreach (Candidate c in ranked)
         {
-            if (seeds.All(s => Dist2(s.Pose, c.Pose) > o.Step * o.Step * 2.1 || Math.Abs(Wrap180(s.Pose.Yaw - c.Pose.Yaw)) > 30))
+            if (seeds.Count >= 3)
+            {
+                break;
+            }
+
+            if (seeds.All(s => Math.Abs(s.Floor - c.Floor) > StoreyBand))
             {
                 seeds.Add(c);
             }
+        }
 
+        foreach (Candidate c in ranked)
+        {
             if (seeds.Count >= 8)
             {
                 break;
+            }
+
+            if (seeds.All(s => Dist2(s.Pose, c.Pose) > o.Step * o.Step * 2.1 || Math.Abs(Wrap180(s.Pose.Yaw - c.Pose.Yaw)) > 30 || Math.Abs(s.Floor - c.Floor) > StoreyBand))
+            {
+                seeds.Add(c);
             }
         }
 
@@ -563,7 +626,7 @@ public sealed class ShotScene
                     {
                         double x = c.X + (a * dStep), z = c.Z + (b * dStep);
                         double? f = FloorBelow(x, cf + 1.0, z);
-                        if (f is double ff && Math.Abs(ff - cf) < 1.5)
+                        if (f is double ff && Math.Abs(ff - cf) < 1.5 && InBand(ff) && (o.Reach is null || o.Reach(new Vec3d(x, ff, z))))
                         {
                             trials.Add((si, new Vec3d(x, ff + o.Eye, z), ff));
                         }
@@ -626,7 +689,17 @@ public sealed class ShotScene
             }
         }
 
-        return (result, new SearchStats(pos.Count, refinedCount, clock.Elapsed.TotalSeconds, note));
+        // the best pose on each storey (floors within StoreyBand of each other), best first
+        var storeys = new List<Candidate>();
+        foreach (Candidate c in refined.OrderByDescending(c => c.Score))
+        {
+            if (storeys.All(s => Math.Abs(s.Floor - c.Floor) > StoreyBand))
+            {
+                storeys.Add(c);
+            }
+        }
+
+        return (result, new SearchStats(pos.Count, refinedCount, clock.Elapsed.TotalSeconds, note, storeys, unreached));
     }
 
     private static double Dist2(ShotPose a, ShotPose b) => ((a.X - b.X) * (a.X - b.X)) + ((a.Z - b.Z) * (a.Z - b.Z));

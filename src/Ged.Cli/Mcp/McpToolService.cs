@@ -73,7 +73,9 @@ internal sealed class McpToolService : IDisposable
         $"Glacier {AutomationCommands.ProductVersion}: a Red Faction level editor, " +
         (Attached
             ? "attached to the running editor: tools act on the level open there while the designer watches. "
-            : "headless, one level open at a time (none at start: open_level or new_level). ") +
+            : (_options.OpenLevel is not null
+                ? "headless, one level open at a time (one is open from the start). "
+                : "headless, one level open at a time (none at start: open_level or new_level). ")) +
         "First read the agent guide: glacier://guide/index lists its sections; read them with glacier://guide/<n> (at least 1-3 and 9). " +
         "Loop: level_summary / render_plan to look; run_lua with the design kit (local kit = ged.import(\"kit\")) to edit; build (sealed); " +
         "check_holes and fix until watertight; lint; render_plan again; build with light to bake; save_level. Never guess a class or texture name: use api_reference, " +
@@ -88,6 +90,7 @@ internal sealed class McpToolService : IDisposable
 
     private bool Offered(ToolSpec t) =>
         !(_options.ReadOnly && t.Mutates)
+        && ToolProfiles.Includes(_options.Profile, t)
         && (_options.Tools is null || _options.Tools.Contains(t.Name))
         && !_options.DenyTools.Contains(t.Name)
         && !(Attached ? t.HeadlessOnly : t.AttachOnly)
@@ -129,6 +132,8 @@ internal sealed class McpToolService : IDisposable
             throw new AutomationException(AutomationErrorCodes.ToolNotAllowed,
                 _options.ReadOnly && spec.Mutates
                     ? $"{name} changes the level, and this server was started read-only."
+                    : !ToolProfiles.Includes(_options.Profile, spec)
+                    ? $"{name} is not in the '{_options.Profile}' tool profile this server was started with (--profile)."
                     : $"{name} is not enabled for this server (see its --tools / --deny-tools options).");
         }
 
@@ -171,6 +176,11 @@ internal sealed class McpToolService : IDisposable
             request.Args["detail"] = "normal";
             response = await _backend.ExecuteAsync(request, sink, timeout.Token).ConfigureAwait(false);
             notes.Add($"The full summary is larger than the {budget}-character budget: this is the normal detail. Use query / inspect for specifics.");
+        }
+
+        if (spec.Name == "refresh_assets" && response.Ok)
+        {
+            RenderMounts?.Invalidate(); // attached, the editor refreshed its own mount, not this process's render mount
         }
 
         if (spec.Name == "api_reference" && response.Ok && response.Result is JsonObject api)
@@ -447,11 +457,13 @@ internal sealed class McpToolService : IDisposable
 
         result["writeRoots"] = new JsonArray(_backend.WriteRoots.Select(r => (JsonNode?)r).ToArray());
         result["scratch"] = _scratch;
+        bool canMutate = !_options.ReadOnly && _options.Profile != ToolProfiles.Inspect;
+        result["profile"] = _options.Profile;
         result["safety"] = new JsonObject
         {
             ["read"] = true,
-            ["mutate"] = !_options.ReadOnly,
-            ["destructive"] = _options.AllowDestructive && !_options.ReadOnly && _backend.HostAllowsDestructive,
+            ["mutate"] = canMutate,
+            ["destructive"] = _options.AllowDestructive && canMutate && _backend.HostAllowsDestructive,
         };
         if (Attached && _options.AllowDestructive && !_options.ReadOnly && !_backend.HostAllowsDestructive)
         {
@@ -488,6 +500,7 @@ internal sealed class McpToolService : IDisposable
 
             case "build":
             case "check_holes":
+            case "package_level": // may build the level for its save
                 return TimeSpan.FromMinutes(15);
             case "render_plan":
             case "render_view":

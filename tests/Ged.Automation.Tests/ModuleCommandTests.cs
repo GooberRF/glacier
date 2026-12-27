@@ -128,6 +128,60 @@ public sealed class ModuleCommandTests
         Assert.Contains("--attach <kind>", o);
     }
 
+    /// <summary>
+    /// <c>modules harvest --stock</c> on a stand-in install (its levelsm.vpp holds the pilaster level): one command
+    /// harvests the stock level packfiles into group stock; an output inside the install is refused with a message that
+    /// names --out and GED_MODULE_LIBRARY; a level, a manifest or another group with --stock, --stock on another
+    /// subcommand, and an install without the packfiles are refused.
+    /// </summary>
+    [Fact]
+    public async Task Cli_Stock_Harvest_Reads_The_Install_Packfiles_Into_Group_Stock()
+    {
+        using var dir = new TempDir();
+        string level = WritePilasterLevel(Path.Combine(dir.Path, "work", "pilasters.rfl"));
+        string rf = Path.Combine(dir.Path, "rf");
+        Directory.CreateDirectory(rf);
+        new Ged.Core.IO.Vpp.VppBuilder().Add("pilasters.rfl", File.ReadAllBytes(level)).Write(Path.Combine(rf, "levelsm.vpp"));
+        string lib = Path.Combine(dir.Path, "library", "modules");
+
+        (int code, string o, string e) = await CliTests.Cli(Env(), "modules", "harvest", "--stock", "--rf-dir", rf, "--out", lib, "--json");
+        Assert.True(code == 0, e + o);
+        JsonNode result = JsonNode.Parse(o)!["result"]!;
+        Assert.Equal(1, result["levels_read"]!.GetValue<int>());
+        Assert.True(result["modules"]!.GetValue<int>() >= 1);
+        Assert.True(File.Exists(Path.Combine(lib, "stock", "index.json")));
+
+        // An output folder inside the install is refused, and the message says what to do.
+        string inside = Path.Combine(rf, "library", "modules");
+        (code, _, e) = await CliTests.Cli(Env(), "modules", "harvest", "--stock", "--rf-dir", rf, "--out", inside);
+        Assert.True(code == ExitCodes.Io, e);
+        Assert.Contains("--out", e, StringComparison.Ordinal);
+        Assert.Contains("GED_MODULE_LIBRARY", e, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(inside, "stock")));
+
+        foreach (string[] bad in new[]
+        {
+            new[] { "modules", "harvest", "--stock", level, "--rf-dir", rf, "--out", lib },
+            new[] { "modules", "harvest", "--stock", "--sources", Path.Combine(dir.Path, "sources.json"), "--rf-dir", rf, "--out", lib },
+            new[] { "modules", "harvest", "--stock", "--group", "mine", "--rf-dir", rf, "--out", lib },
+            new[] { "modules", "list", "--stock" },
+        })
+        {
+            (code, _, e) = await CliTests.Cli(Env(), bad);
+            Assert.True(code == ExitCodes.Usage, $"glacier-cli {string.Join(' ', bad)} should be a usage error (got {code}): {e}");
+        }
+
+        string empty = Path.Combine(dir.Path, "empty-rf");
+        Directory.CreateDirectory(empty);
+        (code, _, e) = await CliTests.Cli(Env(), "modules", "harvest", "--stock", "--rf-dir", empty, "--out", lib);
+        Assert.True(code == ExitCodes.Io, e);
+        Assert.Contains("levels1.vpp", e, StringComparison.Ordinal);
+
+        (code, o, _) = await CliTests.Cli(Env(), "help", "modules");
+        Assert.Equal(0, code);
+        Assert.Contains("modules harvest --stock", o, StringComparison.Ordinal);
+    }
+
     [Fact]
     [Trait("Category", "Mcp")]
     public async Task Mcp_Harvest_Then_Library_Tools()
@@ -146,6 +200,9 @@ public sealed class ModuleCommandTests
 
         // Writing outside the session's folders is refused.
         await s.FailAsync("harvest_modules", AutomationErrorCodes.PathNotAllowed, new { source = level, group = "test", @out = Path.Combine(s.Dir.Path, "elsewhere") });
+
+        // stock reaches the harvest: a stock harvest takes no single level.
+        await s.FailAsync("harvest_modules", AutomationErrorCodes.Usage, new { stock = true, source = level, @out = lib });
 
         // A read-only session does not offer the harvest.
         await using McpTestSession ro = await McpTestSession.StartAsync(new Ged.Cli.Mcp.McpLaunchOptions { ReadOnly = true });

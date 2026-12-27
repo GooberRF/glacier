@@ -9,7 +9,7 @@ namespace Ged.Core.Scripting;
 /// Reads and writes go through <see cref="LevelPropertyAccess"/> — the same path as the Level
 /// Properties dialog — so a script edit is identical to the dialog's and joins the run's undo step.
 /// </summary>
-[ScriptDoc("Level properties (level.props / level.alpine): get, set, set_many, fields, all. Edits are undoable; the Alpine section is created on the first change.", Since = 2)]
+[ScriptDoc("Level properties (level.props / level.alpine): get, set, set_many, fields, all (or props). Edits are undoable; the Alpine section is created on the first change.", Since = 2)]
 public sealed class ScriptPropertyBag
 {
     private readonly ScriptContext _ctx;
@@ -49,6 +49,9 @@ public sealed class ScriptPropertyBag
 
     [ScriptDoc("A table {key = value} of every property that has a value.", Example = "local p = level.props:all() print(p.author)", Since = 2)]
     public Dictionary<string, object?> All() => Bound().Props();
+
+    [ScriptDoc("A table {key = value} of every property that has a value (all() under the name brushes and objects use).", Example = "local p = level.props:props() print(p.level_name)", Since = 2)]
+    public Dictionary<string, object?> Props() => All();
 
     public override string ToString() => _name;
 }

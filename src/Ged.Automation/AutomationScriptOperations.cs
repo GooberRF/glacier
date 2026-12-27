@@ -130,7 +130,5 @@ public sealed class AutomationScriptOperations : IScriptOperations
         return full;
     }
 
-    internal static bool PathsEqual(string a, string b) => string.Equals(
-        PathAllowList.Normalize(a), PathAllowList.Normalize(b),
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    internal static bool PathsEqual(string a, string b) => PathAllowList.SameFile(a, b);
 }

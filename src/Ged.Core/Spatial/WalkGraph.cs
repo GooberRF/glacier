@@ -563,6 +563,109 @@ internal sealed class WalkGraph
 
     public Dictionary<(int, int), List<int>> Lattice => _lat;
 
+    /// <summary>The largest step up (m) a player takes on foot onto level floor (no jump): <see cref="SpatialAnalysis.FootStep"/>.</summary>
+    public const double PlayerStep = SpatialAnalysis.FootStep;
+
+    /// <summary>
+    /// The walkable floor players can reach: a breadth-first walk from the samples the multiplayer respawns and the Player
+    /// Start stand on, over playable floor only, in the direction a player moves — a step up of at most
+    /// <see cref="PlayerStep"/> (more only along a walkable slope: the rise a face of that slope makes over the step's
+    /// run), any step down, a drop of any height (the walk graph's drops, and longer falls with open air above the floor
+    /// landed on), and the movement links one way or both — never through a wall, a glass pane or other solid (every
+    /// move needs the walk graph's body-height clear ray). Hanging and ceiling detail, standable tops a player cannot
+    /// step onto (a plinth, a lamp bracket, a crate) and floor sealed off behind glass are left out. Null when no spawn
+    /// stands on floor: callers then keep every playable sample. <paramref name="slope"/> gives a sample's floor slope
+    /// (rise per run).
+    /// </summary>
+    public bool[]? PlayerReach(Func<int, double> slope)
+    {
+        int n = _s.Count;
+        var reach = new bool[n];
+        var queue = new Queue<int>();
+        foreach (int si in SpawnSample)
+        {
+            if (si >= 0 && !reach[si])
+            {
+                reach[si] = true;
+                queue.Enqueue(si);
+            }
+        }
+
+        if (queue.Count == 0)
+        {
+            return null;
+        }
+
+        var slopeOf = new double[n];
+        Array.Fill(slopeOf, double.NaN);
+        double SlopeOf(int i) => double.IsNaN(slopeOf[i]) ? slopeOf[i] = Math.Max(0, slope(i)) : slopeOf[i];
+        while (queue.Count > 0)
+        {
+            int u = queue.Dequeue();
+            Vec3d pu = _s[u].P;
+            foreach (WalkEdge e in Adj[u])
+            {
+                int v = e.To;
+                if (reach[v] || !Play[v])
+                {
+                    continue;
+                }
+
+                if (!e.Drop && !e.Link)
+                {
+                    Vec3d pv = _s[v].P;
+                    double dy = pv.Y - pu.Y;
+                    if (dy > PlayerStep)
+                    {
+                        // Only up a walkable slope: no more than the steeper of the two floors rises over the step.
+                        double run = Math.Sqrt(((pv.X - pu.X) * (pv.X - pu.X)) + ((pv.Z - pu.Z) * (pv.Z - pu.Z)));
+                        if (dy > (run * Math.Max(SlopeOf(u), SlopeOf(v))) + 0.1)
+                        {
+                            continue;
+                        }
+                    }
+                }
+
+                reach[v] = true;
+                queue.Enqueue(v);
+            }
+
+            // A fall longer than the walk graph's drops: down into a neighbouring column, open from the high floor's body
+            // height all the way down to the floor landed on.
+            for (int di = -1; di <= 1; di++)
+            {
+                for (int dk = -1; dk <= 1; dk++)
+                {
+                    if ((di == 0 && dk == 0) || !_lat.TryGetValue((_s[u].I + di, _s[u].K + dk), out List<int>? list))
+                    {
+                        continue;
+                    }
+
+                    foreach (int v in list)
+                    {
+                        Vec3d pv = _s[v].P;
+                        if (reach[v] || !Play[v] || pu.Y - pv.Y <= MaxDrop || !Clear(pu, pv, pu.Y + 0.5))
+                        {
+                            continue;
+                        }
+
+                        double fall = pu.Y + 0.5 - pv.Y;
+                        double? hit = _sp.Cast(new Vec3d(pv.X, pu.Y + 0.5, pv.Z), new Vec3d(0, -1, 0), fall + 0.2, SpaceSampler.HitFilter.Any);
+                        if (hit is double h && h < fall - 0.15)
+                        {
+                            continue; // something (a ledge, a slab, a pane) in the way down
+                        }
+
+                        reach[v] = true;
+                        queue.Enqueue(v);
+                    }
+                }
+            }
+        }
+
+        return reach;
+    }
+
     /// <summary>True when nothing blocks a horizontal ray from above <paramref name="a"/> to above <paramref name="b"/> at height <paramref name="y"/>.</summary>
     private bool Clear(Vec3d a, Vec3d b, double y)
     {

@@ -73,6 +73,7 @@ internal static class OutputBudget
         "diff_since" => "Lower max_changes, or inspect UIDs individually.",
         "list_textures" => "Narrow with filter, or lower limit.",
         "list_classes" => "Narrow with filter.",
+        "dependencies" => "Narrow with kind or status, or lower limit.",
         _ => "Ask for less (narrower arguments), or raise max_chars where the tool accepts it.",
     };
 

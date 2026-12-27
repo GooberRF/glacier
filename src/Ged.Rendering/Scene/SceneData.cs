@@ -50,6 +50,13 @@ public sealed class GeometryBatch
     /// (texture dropped) marking faces flagged <c>show_sky</c>, drawn with a "SHOW SKY" label.</summary>
     public bool IsSky { get; set; }
 
+    /// <summary>
+    /// True for a batch the distance fog never touches: the sky room's faces, which the game draws in its sky-room pass with
+    /// fog not allowed (RF.exe FUN_005536c0: gr_mode(…, FOG_NOT_ALLOWED)), so a sky box shows its texture at full strength
+    /// however far away it is.
+    /// </summary>
+    public bool NoFog { get; set; }
+
     /// <summary>The UID of the object this batch draws (an Alpine terrain surface), or 0 for level geometry: hiding the object culls it.</summary>
     public int OwnerUid { get; set; }
 

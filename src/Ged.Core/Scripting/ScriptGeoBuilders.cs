@@ -57,8 +57,15 @@ public sealed partial class ScriptGeo
         }
 
         long seed = Seed(Api, args);
+        string landings = (args.String(Api, "landings", "turns") ?? "turns").Trim().ToLowerInvariant();
+        if (landings is not ("turns" or "auto"))
+        {
+            throw new ScriptApiException($"{Api}: unknown landings '{landings}'.", ScriptSuggest.Hint(landings, new[] { "turns", "auto" }, "landings"));
+        }
+
         var options = new TubeOptions
         {
+            ContinuousClimbs = landings == "auto",
             Path = path,
             Profile = cave ? TubeProfile.Cave : TubeProfile.Canyon,
             HalfWidths = halfWidths,

@@ -23,6 +23,9 @@ internal sealed class GpuBatch
     public System.Numerics.Vector4 Tint = System.Numerics.Vector4.One;
     public bool IsPortal;
     public bool PickOnly;
+
+    /// <summary>Drawn without distance fog (the sky room, as the game draws it).</summary>
+    public bool NoFog;
 }
 
 /// <summary>An uploaded Alpine terrain top: its grid buffers, the 16 textures the terrain shader reads and its constants.</summary>
@@ -364,6 +367,7 @@ public sealed class GpuScene : IDisposable
                 Tint = batch.Tint,
                 IsPortal = batch.IsPortal,
                 PickOnly = batch.PickOnly,
+                NoFog = batch.NoFog,
             };
 
             gpu.Lightmap = gpu.HasLightmap

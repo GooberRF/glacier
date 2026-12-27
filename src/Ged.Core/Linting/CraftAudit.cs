@@ -187,7 +187,7 @@ public static class CraftAudit
 
     /// <summary>The rules, as one paragraph (the report carries it).</summary>
     public static string Rules { get; } = string.Create(CultureInfo.InvariantCulture,
-        $"props: clutter, items and mesh objects (real mesh bounds when an install is mounted, else the origin), and box-like detail brushes up to 4 m across: sunk when the floor rises over {SinkTolerance} m above the base or the point is inside solid; floating when a floor-standing prop's base is over {FloatTolerance} m (items {ItemFloat} m) above the floor; in a wall when a wall is over {WallTolerance} m inside its box; random when the intent layer reads it as a rock prop on a built floor, scattered rock or orphan cover, when it stands in a doorway or on a flight, or when it is lone (no wall within {LoneWall} m and no other prop within {LoneNeighbour} m). "
+        $"props: clutter, items and mesh objects (real mesh bounds when an install is mounted, else the origin), and box-like detail brushes up to 4 m across: sunk when the floor rises over {SinkTolerance} m above the base or the point is inside solid; floating when a floor-standing prop's base is over {FloatTolerance} m (items {ItemFloat} m) above the floor (a detail brush is measured along its own length against its own bottom, so a sloped rail or trim over a sloped deck reads its real gap; one held at both ends along its own axis, such as a rail between posts, a girder between ribs or a rib between a sill and a band, or hung flush on a wall, is supported); in a wall when a wall is over {WallTolerance} m inside its box; random when the intent layer reads it as a rock prop on a built floor, scattered rock or orphan cover, when it stands in a doorway or on a flight, or when it is lone (no wall within {LoneWall} m and no other prop within {LoneNeighbour} m). "
         + $"stairs: every flight, ramp and bridge the intent layer reads from the geometry (tags not needed) with a fault, plus a flight whose foot or top has under {Headroom} m headroom, plus route ledges. perches: a flight's dead end (an empty pit or perch reached only by flights). "
         + $"openings: air brushes cut through a wall up to {OpeningMaxWidth} m wide (walkable floor in the cut, a jamb on both sides, and on one side at least a space {OpeningWiden} m and half again wider than the cut; never a cave, canyon or passage segment), door frames (one per kit.opening, else per touching cluster; up to {FrameMaxWidth} m across, with a walkable sill) and door meshes: each side, 1 m out, needs walkable floor within {OpeningDrop} m below the opening's floor with {Headroom} m headroom, not solid, and a clear line from the opening. "
         + $"purpose: elements built with purpose = \"off\" / \"quiet\" / \"report\" (kit.purpose_mode tag) whose built reading still fails, or which the built level does not read as a working route at all. "
@@ -755,7 +755,9 @@ public static class CraftAudit
         /// <summary>
         /// Box-like detail brushes (crates, barrels) sunk into the floor or floating. Any face is floor, detail included: a
         /// crate on a crate or a lamp on a trim rests within a few cm of the top it stands on. Wall-mounted pieces
-        /// (<see cref="WallMounted"/>) are left alone.
+        /// (<see cref="WallMounted"/>) and members held at both ends (<see cref="HeldAtBothEnds"/>) are left alone. Both
+        /// readings are measured along the piece in its own plan frame, against its own bottom at each point, so a rail or
+        /// trim that slopes with the deck under it reads its real gap, not the gap under its lowest corner.
         /// </summary>
         private void CheckBrushProps()
         {
@@ -774,6 +776,11 @@ public static class CraftAudit
                     continue; // not a prop-sized box: trim, beams and structure are left alone
                 }
 
+                if (OrganicRockLattice(b))
+                {
+                    continue; // a piece of the kit's rock lattice (a wall skin, vault, pillar or mass): its neighbours hold it, whatever its texture
+                }
+
                 string part = TagsOf(b.Uid).GetValueOrDefault("kit.part") ?? string.Empty;
                 if (part.Contains("step", StringComparison.Ordinal) || part.Contains("stair", StringComparison.Ordinal) || part.Contains("rail", StringComparison.Ordinal)
                     || SpatialAnalysis.BrushRockShare(b) >= 0.5)
@@ -781,32 +788,71 @@ public static class CraftAudit
                     continue; // steps and rails are structure; a rock half buried in the ground is how rock sits
                 }
 
-                // The floor around it, 0.3 m outside each side, looked for from above its top (pieces overhead passed over).
-                var floors = new List<double>();
-                Vec3d c = mn.Add(mx).Scale(0.5);
-                foreach ((double x, double z) in new[] { (mn.X - 0.3, c.Z), (mx.X + 0.3, c.Z), (c.X, mn.Z - 0.3), (c.X, mx.Z + 0.3) })
-                {
-                    if (SupportUnder(x, z, mx.Y + 0.3, mn.Y, 3) is double fy)
-                    {
-                        floors.Add(fy);
-                    }
-                }
-
-                if (floors.Count < 2)
+                if (PieceShape.Of(b) is not PieceShape piece)
                 {
                     continue;
                 }
 
-                if (WallMounted(b, detailVolumes ??= new DetailVolumes(_brushes)))
+                // The floor around it, 0.3 m outside its plan footprint (both long sides and both ends), looked for from
+                // above its top (pieces overhead passed over), each against the piece's own bottom and top beside it.
+                double lu = piece.U1 - piece.U0, lv = piece.V1 - piece.V0, uc = (piece.U0 + piece.U1) / 2, vc = (piece.V0 + piece.V1) / 2;
+                bool sloped = piece.BottomVaries(0.1);
+                var stations = new List<double> { uc };
+                if (sloped && lu >= 1.5)
+                {
+                    stations.Add(piece.U0 + (0.2 * lu));
+                    stations.Add(piece.U1 - (0.2 * lu));
+                }
+
+                double endIn = Math.Min(0.15, lu / 4);
+                var sideProbes = new List<(double U, double V, double RefU, double RefV)>
+                {
+                    (piece.U0 - 0.3, vc, piece.U0 + endIn, vc),
+                    (piece.U1 + 0.3, vc, piece.U1 - endIn, vc),
+                };
+                foreach (double t in stations)
+                {
+                    sideProbes.Add((t, piece.V0 - 0.3, t, vc));
+                    sideProbes.Add((t, piece.V1 + 0.3, t, vc));
+                }
+
+                var sides = new List<(double Floor, double Bottom, double Top)>();
+                foreach ((double su, double sv, double ru, double rv) in sideProbes)
+                {
+                    if (piece.Span(ru, rv) is not (double bottom, double top))
+                    {
+                        continue;
+                    }
+
+                    (double x, double z) = piece.Plan(su, sv);
+                    if (SupportUnder(x, z, top + 0.3, bottom, 3) is double fy)
+                    {
+                        sides.Add((fy, bottom, top));
+                    }
+                }
+
+                if (sides.Count < 2)
+                {
+                    continue;
+                }
+
+                detailVolumes ??= new DetailVolumes(_brushes);
+                if (WallMounted(b, detailVolumes))
                 {
                     continue; // a wall fixture (a lamp, a plate, an emblem strip): its wall holds it
                 }
 
-                floors.Sort();
-                double floorY = floors[floors.Count / 2];
-                double sink = floorY - mn.Y;
+                if (HeldAtBothEnds(piece, detailVolumes))
+                {
+                    continue; // a member: a rail between posts, a girder between ribs, a rib between a sill and a band
+                }
+
+                Vec3d c = mn.Add(mx).Scale(0.5);
+                var bySink = sides.OrderBy(s => s.Floor - s.Bottom).ToList();
+                (double floorY, double baseY, double topY) = bySink[bySink.Count / 2];
+                double sink = floorY - baseY;
                 var pos = new Vec3d(c.X, floorY, c.Z);
-                if (sink > SinkTolerance && floorY < mx.Y - 0.1)
+                if (sink > SinkTolerance && floorY < topY - 0.1)
                 {
                     Add(new CraftFinding("props", "sunk", LintSeverity.Warning,
                         $"Detail brush {b.Uid} (a {F(w)} x {F(h)} x {F(d)} m prop) is sunk {F(sink)} m into the floor at {P(pos)}.", pos, b.Uid,
@@ -814,26 +860,132 @@ public static class CraftAudit
                     continue;
                 }
 
-                // Floating: no top within 0.3 m under its bottom at its centre or inset corners, cast from just above its
-                // bottom face so a support exactly at (or a few cm into) its bottom — a crate on a crate, a lamp on a
-                // trim — is found.
-                double lift = Math.Min(0.1, h / 2), ix = w / 2 * 0.7, iz = d / 2 * 0.7;
-                double? under = null;
-                foreach ((double dx, double dz) in new[] { (0.0, 0.0), (ix, iz), (-ix, iz), (ix, -iz), (-ix, -iz) })
+                // Floating: no top within 0.3 m under its bottom at its centre, its inset corners or (a sloped piece) along
+                // its length, cast from just above its bottom so a support exactly at (or a few cm into) its bottom — a
+                // crate on a crate, a lamp on a trim — is found.
+                var under = new List<(double U, double V)> { (uc, vc) };
+                double iu = lu / 2 * 0.7, iv = lv / 2 * 0.7;
+                under.AddRange(new[] { (uc + iu, vc + iv), (uc - iu, vc + iv), (uc + iu, vc - iv), (uc - iu, vc - iv) });
+                if (sloped && lu >= 1.5)
                 {
-                    if (FloorBelow(new Vec3d(c.X + dx, mn.Y + lift, c.Z + dz), 30 + lift) is double fy && (under is null || fy > under))
+                    int n = (int)Math.Ceiling(lu / 0.75);
+                    for (int k = 1; k < n; k++)
                     {
-                        under = fy;
+                        under.Add((piece.U0 + (lu * k / n), vc));
                     }
                 }
 
-                if (under is double uy && mn.Y - uy > FloatTolerance && floors.All(f => mn.Y - f > FloatTolerance))
+                double? gap = null;
+                foreach ((double su, double sv) in under)
+                {
+                    if (piece.Span(su, sv) is not (double bottom, double top))
+                    {
+                        continue;
+                    }
+
+                    double lift = Math.Min(0.1, (top - bottom) / 2);
+                    (double x, double z) = piece.Plan(su, sv);
+                    if (FloorBelow(new Vec3d(x, bottom + lift, z), 30 + lift) is double fy && (gap is null || bottom - fy < gap))
+                    {
+                        gap = bottom - fy;
+                    }
+                }
+
+                if (gap is double g && g > FloatTolerance && sides.All(s => s.Bottom - s.Floor > FloatTolerance))
                 {
                     Add(new CraftFinding("props", "floating", LintSeverity.Warning,
-                        $"Detail brush {b.Uid} (a {F(w)} x {F(h)} x {F(d)} m prop) floats {F(mn.Y - uy)} m above the floor at {P(pos)}.", new Vec3d(c.X, mn.Y, c.Z), b.Uid,
-                        $"Lower it by {F(mn.Y - uy)} m onto the floor (or support it).", mn.Y - uy));
+                        $"Detail brush {b.Uid} (a {F(w)} x {F(h)} x {F(d)} m prop) floats {F(g)} m above the floor at {P(pos)}.", new Vec3d(c.X, mn.Y, c.Z), b.Uid,
+                        $"Lower it by {F(g)} m onto the floor (or support it).", g));
                 }
             }
+        }
+
+        /// <summary>
+        /// True when the piece is held at both ends along one of its own principal axes, sloped or diagonal axes included:
+        /// a rail between two posts, a girder hung between two ribs, a rib standing on a sill under the band over it. Each
+        /// end must touch solid (a face across a gap of a few cm, another detail brush, or the world's solid) at its end
+        /// face's centre or one of its inset corners; a bottom end counts only when it rests on an up-facing top, so a
+        /// piece sunk into the floor is not held by the floor it is sunk into.
+        /// </summary>
+        private bool HeldAtBothEnds(PieceShape p, DetailVolumes detail)
+        {
+            foreach (Vec3d a in p.Axes)
+            {
+                (double lo, double hi) = p.Extent(a);
+                if (hi - lo < 0.3)
+                {
+                    continue;
+                }
+
+                if (EndHeld(p, a, lo, hi, -1, detail) && EndHeld(p, a, lo, hi, 1, detail))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool EndHeld(PieceShape p, Vec3d a, double lo, double hi, int side, DetailVolumes detail)
+        {
+            double len = hi - lo, extreme = side > 0 ? hi : lo;
+            Vec3d dir = a.Scale(side);
+            var probes = new List<(Vec3d At, Vec3d N)>();
+            foreach (PieceShape.FacePlane f in p.Faces)
+            {
+                if (f.N.Dot(dir) < 0.5 || Math.Abs(f.C.Dot(a) - extreme) > 0.35 * len)
+                {
+                    continue;
+                }
+
+                probes.Add((f.C, f.N));
+                foreach (Vec3d q in f.Corners)
+                {
+                    probes.Add((q.Add(f.C.Sub(q).Scale(0.3)), f.N));
+                }
+            }
+
+            if (probes.Count == 0)
+            {
+                // A pointed end (no face looks along the axis): its extreme corners.
+                foreach (Vec3d q in p.Vertices.Where(q => Math.Abs(q.Dot(a) - extreme) < 0.02))
+                {
+                    probes.Add((q.Add(p.Mid.Sub(q).Scale(0.02)), dir));
+                }
+            }
+
+            foreach ((Vec3d q, Vec3d n) in probes)
+            {
+                if (n.Y < -0.7)
+                {
+                    // Resting on an up-facing top within a few cm under the bottom (its own bottom faces down: skipped).
+                    if (_sp.Cast(q.Add(new Vec3d(0, 0.02, 0)), Down, 0.02 + MountGap, SpaceSampler.HitFilter.UpFacing) is not null)
+                    {
+                        return true;
+                    }
+                }
+                else if (MountedOn(q, n, detail))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// True for a piece of the design kit's rock lattice: a kit.trace wall skin, cave vault or pillar chunk
+        /// (kit = trace_rock, kit.part = &lt;region&gt;.skin / .vault / .pillar) or a kit.rock_mass stratum. Its cells share
+        /// their corners with the cells beside, under and over it, so it is held by them, not by the floor, whatever
+        /// texture a region gave it (the floor-contact reading of props does not apply).
+        /// </summary>
+        private bool OrganicRockLattice(Brush b)
+        {
+            Dictionary<string, string> t = TagsOf(b.Uid);
+            string kit = t.GetValueOrDefault("kit") ?? string.Empty, part = t.GetValueOrDefault("kit.part") ?? string.Empty;
+            return string.Equals(kit, "rock_mass", StringComparison.Ordinal)
+                || (string.Equals(kit, "trace_rock", StringComparison.Ordinal)
+                    && (part.EndsWith(".skin", StringComparison.Ordinal) || part.EndsWith(".vault", StringComparison.Ordinal) || part.EndsWith(".pillar", StringComparison.Ordinal)));
         }
 
         // ---- openings -------------------------------------------------------------------------------------------

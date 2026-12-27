@@ -51,8 +51,8 @@ public sealed class UvAlignOpsTests
         Face front = FaceToward(b, new V3(0, 0, 1));
         BoxMap(b, front);
         UvAlignOps.UvAffine m = Map(b, front);
-        // +Z face box-maps (X, Y): U = x / 4, V = -y / 4.
-        Assert.Equal(0.25, m.Gu.X, 5);
+        // +Z face box-maps (X, Y) as RED does: U = -x / 4, V = -y / 4.
+        Assert.Equal(-0.25, m.Gu.X, 5);
         Assert.Equal(0, m.Gu.Y, 5);
         Assert.Equal(-0.25, m.Gv.Y, 5);
         foreach ((V3 p, FaceVertex fv) in Corners(b, front).Zip(front.Vertices))
@@ -113,7 +113,7 @@ public sealed class UvAlignOpsTests
         Assert.Equal(before.Gu.Length, after.Gu.Length, 5); // scale kept
         Assert.Equal(before.Gv.Length, after.Gv.Length, 5);
         Assert.Equal(-0.25, after.Gv.Y, 5);                 // V still grows downward
-        Assert.Equal(-before.Gu.X, after.Gu.X, 5);          // U runs along -X: read the right way round from +Z (stock RED; the box map mirrors this face)
+        Assert.Equal(before.Gu.X, after.Gu.X, 5);           // U runs along -X: read the right way round from +Z (stock RED, as its box map lays it)
         for (int i = 0; i < c.Count; i++)
         {
             Uv uv = wall.Vertices[i].TextureCoords;

@@ -85,6 +85,10 @@ dotnet run --project src/Ged.App
 
 Full build, packaging, and platform-specific instructions (Windows and Linux, including AppImage packaging and Wine playtesting) are in **[docs/building.md](docs/building.md)**.
 
+## Contributing
+
+Contributions are welcome. See **[CONTRIBUTING.md](CONTRIBUTING.md)** to get started, **[STYLE.md](STYLE.md)** for code and text conventions, and **[AGENTS.md](AGENTS.md)** for the codebase map and project rules (also the instructions for AI coding agents). Bugs and feature ideas go to GitHub Issues.
+
 ## License
 
 Copyright (c) 2026 Chris "Goober" Parsons. See `LICENSE` for the terms that apply to Glacier.

@@ -43,6 +43,13 @@ public sealed class UvAutoAlignOptions
     /// </summary>
     public Func<string, TextureGrain>? MeasuredGrain { get; init; }
 
+    /// <summary>
+    /// The direction a texture's bands run at any size (<see cref="TextureGrains.Pattern"/>), by name: on a thin member a
+    /// banded texture without a grain is laid with its bands along the member (never stacked across it as stripes);
+    /// null = only grained textures are laid along members.
+    /// </summary>
+    public Func<string, TextureGrain>? MeasuredPattern { get; init; }
+
     /// <summary>How thin members (beams, posts, pilasters: <see cref="UvMembers"/>) are mapped.</summary>
     public UvMemberMode Members { get; init; } = UvMemberMode.Auto;
 }
@@ -436,7 +443,7 @@ public static class UvAutoAlign
                 string name = g.Textures[f.Texture];
                 (int w0, int h0) = o.TextureSize?.Invoke(name) ?? (UvOps.DefaultTextureSize, UvOps.DefaultTextureSize);
                 int tw = Math.Max(1, w0), th = Math.Max(1, h0);
-                TextureGrain grain = TextureGrains.Of(tw, th, o.MeasuredGrain?.Invoke(name) ?? TextureGrain.None);
+                TextureGrain grain = TextureGrains.ForMember(tw, th, o.MeasuredGrain?.Invoke(name) ?? TextureGrain.None, o.MeasuredPattern?.Invoke(name) ?? TextureGrain.None);
                 if (grain != TextureGrain.None)
                 {
                     tex[s.FaceIndex] = (grain, tw, th);

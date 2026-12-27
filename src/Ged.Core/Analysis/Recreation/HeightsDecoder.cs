@@ -29,6 +29,12 @@ internal sealed record HeightsDecoderOptions
 
     /// <summary>Outline simplification (px).</summary>
     public double SimplifyPx { get; init; } = 2;
+
+    /// <summary>Merge neighbouring flats at one height and neighbouring ramps or flights on one plane (no drop between).</summary>
+    public bool Merge { get; init; } = true;
+
+    /// <summary>Regions under this area (m²) mostly enclosed by one neighbour join it (crate tops, props); 0 keeps them.</summary>
+    public double IslandArea { get; init; } = 6;
 }
 
 /// <summary>One decoded region: a flat floor, a ramp or a flight of stairs.</summary>
@@ -68,6 +74,7 @@ internal static class HeightsDecoder
         // 1. Per pixel: height (NaN: not floor colour) and the drop violet.
         var y = new double[w * h];
         var drop = new bool[w * h];
+        var mark = new bool[w * h];
         var ignore = new bool[w * h];
         foreach (int[] r in o.Ignore)
         {
@@ -99,6 +106,11 @@ internal static class HeightsDecoder
                 else if (HeightColorMap.TOf(r, g, b) is double t)
                 {
                     y[p] = HeightColorMap.Y(t, o.Min, o.Max);
+                }
+                else if (Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) <= 4 && (r <= 10 || r >= 235))
+                {
+                    // A label, chevron or arrow drawn over the floor (pure white fill, pure black rim): not a surface.
+                    mark[p] = true;
                 }
             }
         }
@@ -140,13 +152,14 @@ internal static class HeightsDecoder
         int cols = (w + cell - 1) / cell, rows = (h + cell - 1) / cell;
         var grid = new double[cols * rows];
         var dropCell = new bool[cols * rows];
+        var markCell = new bool[cols * rows];
         var buf = new List<double>(cell * cell);
         for (int cy = 0; cy < rows; cy++)
         {
             for (int cx = 0; cx < cols; cx++)
             {
                 buf.Clear();
-                int total = 0;
+                int total = 0, marks = 0, other = 0;
                 for (int py = cy * cell; py < Math.Min(h, (cy + 1) * cell); py++)
                 {
                     for (int px = cx * cell; px < Math.Min(w, (cx + 1) * cell); px++)
@@ -157,12 +170,21 @@ internal static class HeightsDecoder
                         {
                             buf.Add(floor[p]);
                         }
+                        else if (mark[p])
+                        {
+                            marks++;
+                        }
+                        else if (double.IsNaN(y[p]) && !drop[p] && !ignore[p])
+                        {
+                            other++; // a surface that is not floor (a wall top, rock, the void)
+                        }
 
                         dropCell[(cy * cols) + cx] |= drop[p];
                     }
                 }
 
                 grid[(cy * cols) + cx] = buf.Count * 2 >= total ? Median(buf) : double.NaN;
+                markCell[(cy * cols) + cx] = double.IsNaN(grid[(cy * cols) + cx]) && marks > 0 && marks >= other;
             }
         }
 
@@ -397,6 +419,16 @@ internal static class HeightsDecoder
                 continue;
             }
 
+            regionInfo[id] = RampInfo(m);
+        }
+
+        // A climbing region's reading: its foot and top (the flats it runs into within 0.35 m, else its own 3rd / 97th
+        // percentile), the plane's uphill direction and slope, and stairs or ramp.
+        (string Kind, double Low, double High, (double X, double Y)? Climb, double Slope) RampInfo(List<int> m)
+        {
+            double[] hs = m.Where(c => !double.IsNaN(grid[c])).Select(c => grid[c]).OrderBy(v => v).ToArray();
+            double lo = Percentile(hs, 0.03), hi = Percentile(hs, 0.97);
+            var own = new HashSet<int>(m);
             var touching = new HashSet<int>();
             foreach (int c in m)
             {
@@ -404,7 +436,7 @@ internal static class HeightsDecoder
                 for (int d = 0; d < 4; d++)
                 {
                     int nx = cx + dxs[d], ny = cy + dys[d];
-                    if ((uint)nx < (uint)cols && (uint)ny < (uint)rows && label[(ny * cols) + nx] is int nb && nb >= 0 && regionInfo.TryGetValue(nb, out var fi) && fi.Kind == "flat")
+                    if ((uint)nx < (uint)cols && (uint)ny < (uint)rows && !own.Contains((ny * cols) + nx) && label[(ny * cols) + nx] is int nb && nb >= 0 && regionInfo.TryGetValue(nb, out var fi) && fi.Kind == "flat")
                     {
                         touching.Add(nb);
                     }
@@ -414,11 +446,14 @@ internal static class HeightsDecoder
             double Snap(double v) => touching.Select(t => regionInfo[t].Low).Where(fy => Math.Abs(fy - v) <= 0.35).OrderBy(fy => Math.Abs(fy - v)).Select(fy => (double?)fy).FirstOrDefault() ?? v;
 
             // The plane y = a u + b v + c over the cells (u, v: cell centres in picture pixels).
-            (double a, double b) = Gradient(m, c => (((c % cols) + 0.5) * cell, ((c / cols) + 0.5) * cell), c => grid[c]);
+            List<int> valid = m.Where(c => !double.IsNaN(grid[c])).ToList();
+            (double a, double b) = Gradient(valid, CellAt, c => grid[c]);
             double g = Math.Sqrt((a * a) + (b * b));
-            string kind = Stepped(floor, w, h, m, cols, cell, a, b, quantum) ? "stairs" : "ramp";
-            regionInfo[id] = (kind, Snap(lo), Snap(hi), g > 1e-12 ? (a / g, b / g) : null, g * ppm);
+            string kind = Stepped(floor, w, h, valid, cols, cell, a, b, quantum) ? "stairs" : "ramp";
+            return (kind, Snap(lo), Snap(hi), g > 1e-12 ? (a / g, b / g) : null, g * ppm);
         }
+
+        (double U, double V) CellAt(int c) => (((c % cols) + 0.5) * cell, ((c / cols) + 0.5) * cell);
 
         // 6. Grow the regions over the cells left (floor between them, the drop lines) a cell per pass, so neighbours
         //    meet: floor joins a region within 0.35 m of it, a drop line (with its dark rim and ticks) either side.
@@ -446,14 +481,18 @@ internal static class HeightsDecoder
             dropCell = grown;
         }
 
+        // Labels and glyphs drawn over the floor (white fill, black rim) are grown over too, up to 2 m in from each side,
+        // so a floor a label crosses stays one floor.
         int growPasses = Math.Max(2, (int)Math.Ceiling(1.0 / cellM));
-        for (int pass = 0; pass < growPasses; pass++)
+        int markPasses = o.Merge ? Math.Max(growPasses, (int)Math.Ceiling(2.0 / cellM)) : growPasses;
+        for (int pass = 0; pass < markPasses; pass++)
         {
             var next = (int[])label.Clone();
             bool changed = false;
             for (int c = 0; c < grid.Length; c++)
             {
-                if (label[c] >= 0 || (double.IsNaN(grid[c]) && !dropCell[c]))
+                bool overMark = o.Merge && markCell[c];
+                if (label[c] >= 0 || (double.IsNaN(grid[c]) && !dropCell[c] && !overMark) || (pass >= growPasses && !overMark))
                 {
                     continue;
                 }
@@ -501,6 +540,240 @@ internal static class HeightsDecoder
             }
         }
 
+        // 6b. One floor read as several pieces (split by a label, a drop's ticks, a contour line or the grid) is merged
+        //     back: neighbouring flats at the same height, and neighbouring ramps or flights on one plane. Then islands (a
+        //     crate top, a prop, a stray patch) mostly enclosed by one region join it.
+        if (o.Merge)
+        {
+            MergeNeighbours();
+        }
+
+        if (o.IslandArea > 0)
+        {
+            AbsorbIslands();
+        }
+
+        Dictionary<int, List<int>> CellsByRegion()
+        {
+            var by = new Dictionary<int, List<int>>();
+            for (int c = 0; c < label.Length; c++)
+            {
+                if (label[c] >= 0 && regionInfo.ContainsKey(label[c]))
+                {
+                    if (!by.TryGetValue(label[c], out List<int>? l))
+                    {
+                        by[label[c]] = l = new List<int>();
+                    }
+
+                    l.Add(c);
+                }
+            }
+
+            return by;
+        }
+
+        void MergeNeighbours()
+        {
+            double sameFlat = Math.Max(0.15, 3 * quantum);
+            double planeTol = Math.Max(0.08, 2.5 * quantum);
+            for (int pass = 0; pass < 32; pass++)
+            {
+                Dictionary<int, List<int>> cellsOf = CellsByRegion();
+                var shared = new Dictionary<(int A, int B), int>();
+                for (int c = 0; c < label.Length; c++)
+                {
+                    int a = label[c];
+                    if (a < 0 || !cellsOf.ContainsKey(a))
+                    {
+                        continue;
+                    }
+
+                    int cx = c % cols, cy = c / cols;
+                    foreach (int q in new[] { cx + 1 < cols ? c + 1 : -1, cy + 1 < rows ? c + cols : -1 })
+                    {
+                        if (q < 0 || label[q] < 0 || label[q] == a || !cellsOf.ContainsKey(label[q]))
+                        {
+                            continue;
+                        }
+
+                        // (A drop line between two pieces at one height, or on one plane, is the tick marks of a drop
+                        // beside them, not a drop between them.)
+                        (int A, int B) key = a < label[q] ? (a, label[q]) : (label[q], a);
+                        shared[key] = shared.GetValueOrDefault(key) + 1;
+                    }
+                }
+
+                var done = new HashSet<int>();
+                int merged = 0;
+                foreach (KeyValuePair<(int A, int B), int> kv in shared.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key.A).ThenBy(kv => kv.Key.B))
+                {
+                    (int a, int b) = kv.Key;
+                    if (done.Contains(a) || done.Contains(b))
+                    {
+                        continue;
+                    }
+
+                    var ia = regionInfo[a];
+                    var ib = regionInfo[b];
+                    List<int> union = cellsOf[a].Concat(cellsOf[b]).ToList();
+                    bool one;
+                    if (ia.Kind == "flat" && ib.Kind == "flat")
+                    {
+                        one = Math.Abs(ia.Low - ib.Low) <= sameFlat;
+                    }
+                    else if (ia.Kind == ib.Kind && ia.Climb is { } ca && ib.Climb is { } cb && (ca.X * cb.X) + (ca.Y * cb.Y) >= 0.87)
+                    {
+                        (double rms, double worst) = PlaneFit(union.Where(c => !double.IsNaN(grid[c])).ToList());
+                        one = rms <= planeTol && worst <= 3 * planeTol;
+                    }
+                    else
+                    {
+                        one = false;
+                    }
+
+                    if (!one)
+                    {
+                        continue;
+                    }
+
+                    // The larger keeps its name; a flat keeps the height most of its cells read.
+                    (int keep, int gone) = cellsOf[a].Count >= cellsOf[b].Count ? (a, b) : (b, a);
+                    foreach (int c in cellsOf[gone])
+                    {
+                        label[c] = keep;
+                    }
+
+                    regionInfo.Remove(gone);
+                    if (ia.Kind == "flat")
+                    {
+                        double[] hs = union.Where(c => !double.IsNaN(grid[c])).Select(c => grid[c]).OrderBy(v => v).ToArray();
+                        double med = hs.Length > 0 ? Percentile(hs, 0.5) : regionInfo[keep].Low;
+                        regionInfo[keep] = ("flat", med, med, null, 0);
+                    }
+                    else
+                    {
+                        regionInfo[keep] = RampInfo(union);
+                    }
+
+                    done.Add(a);
+                    done.Add(b);
+                    merged++;
+                }
+
+                if (merged == 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        void AbsorbIslands()
+        {
+            for (int pass = 0; pass < 8; pass++)
+            {
+                Dictionary<int, List<int>> cellsOf = CellsByRegion();
+                var border = new Dictionary<int, Dictionary<int, int>>();
+                var total = new Dictionary<int, int>();
+                foreach ((int r, List<int> cs) in cellsOf)
+                {
+                    if (cs.Count * cellArea >= o.IslandArea)
+                    {
+                        continue;
+                    }
+
+                    var nb = border[r] = new Dictionary<int, int>();
+                    int t = 0;
+                    foreach (int c in cs)
+                    {
+                        int cx = c % cols, cy = c / cols;
+                        for (int d = 0; d < 4; d++)
+                        {
+                            int nx = cx + dxs[d], ny = cy + dys[d];
+                            int q = (uint)nx < (uint)cols && (uint)ny < (uint)rows ? label[(ny * cols) + nx] : -1;
+                            if (q == r)
+                            {
+                                continue;
+                            }
+
+                            t++;
+                            if (q >= 0 && cellsOf.ContainsKey(q))
+                            {
+                                nb[q] = nb.GetValueOrDefault(q) + 1;
+                            }
+                        }
+                    }
+
+                    total[r] = t;
+                }
+
+                var taken = new HashSet<int>();
+                int absorbed = 0;
+                foreach (int r in border.Keys.OrderBy(r => cellsOf[r].Count).ThenBy(r => r))
+                {
+                    if (taken.Contains(r) || border[r].Count == 0)
+                    {
+                        continue;
+                    }
+
+                    (int into, int edges) = border[r].OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)).First();
+                    if (taken.Contains(into) || edges < 0.6 * total[r])
+                    {
+                        continue;
+                    }
+
+                    foreach (int c in cellsOf[r])
+                    {
+                        label[c] = into;
+                    }
+
+                    regionInfo.Remove(r);
+                    taken.Add(r);
+                    taken.Add(into);
+                    absorbed++;
+                }
+
+                if (absorbed == 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        // The RMS and the largest residual of the plane fitted to the cells' heights.
+        (double Rms, double Worst) PlaneFit(List<int> cs)
+        {
+            if (cs.Count < 3)
+            {
+                return (0, 0);
+            }
+
+            (double a, double b) = Gradient(cs, CellAt, c => grid[c]);
+            double mu = 0, mv = 0, my = 0;
+            foreach (int c in cs)
+            {
+                (double u, double v) = CellAt(c);
+                mu += u;
+                mv += v;
+                my += grid[c];
+            }
+
+            mu /= cs.Count;
+            mv /= cs.Count;
+            my /= cs.Count;
+            double ss = 0;
+            var res = new double[cs.Count];
+            for (int i = 0; i < cs.Count; i++)
+            {
+                (double u, double v) = CellAt(cs[i]);
+                double r = grid[cs[i]] - (my + (a * (u - mu)) + (b * (v - mv)));
+                ss += r * r;
+                res[i] = Math.Abs(r);
+            }
+
+            Array.Sort(res);
+            return (Math.Sqrt(ss / cs.Count), Percentile(res, 0.95));
+        }
+
         // 7. Pixel labels; holes a symbol or label left inside one region are filled with it.
         var zone = new int[w * h];
         for (int p = 0; p < zone.Length; p++)
@@ -519,7 +792,7 @@ internal static class HeightsDecoder
 
         ct.ThrowIfCancellationRequested();
         var rm = new RefMask(w, h, mask);
-        List<(int Zone, RefPolygon Poly)> pieces = rm.ZonePolygons(zone, o.SimplifyPx, 8, cutHoles: true);
+        List<(int Zone, RefPolygon Poly)> pieces = rm.ZonePolygons(zone, o.SimplifyPx, 8, cutHoles: true, keepFreeSpace: true);
         var regions = new List<DecodedRegion>();
         var counters = new Dictionary<string, int>(StringComparer.Ordinal);
         double px2 = 1 / (ppm * ppm);
@@ -532,18 +805,34 @@ internal static class HeightsDecoder
 
             var polys = gz.Select(q => q.Poly).Where(pp => pp.AreaPx * px2 >= Math.Max(1, o.MinArea / 2) && pp.Outer.Count >= 3).ToList();
             counters[info.Kind] = counters.GetValueOrDefault(info.Kind) + 1;
+
+            // A climb cut into pieces (around a hole): each piece rises over its own stretch of the climb, not the whole.
+            (double T0, double T1)? along = null;
+            if (info.Kind != "flat" && polys.Count > 1 && info.Climb is { } cl)
+            {
+                double[] ts = polys.SelectMany(pp => pp.Outer).Select(q => (q.X * cl.X) + (q.Y * cl.Y)).ToArray();
+                along = (ts.Min(), ts.Max());
+            }
+
             int k = 0;
             foreach (RefPolygon pp in polys)
             {
                 k++;
                 string name = $"{info.Kind}{counters[info.Kind]}" + (polys.Count > 1 ? $"_{k}" : string.Empty);
                 List<(double X, double Y)> outer = Clean(pp.Outer.Select(q => (q.X + x0, q.Y + y0)).ToList());
-                if (outer.Count < 3)
+                if (outer.Count < 3 || Math.Abs(RefMask.Area(outer)) * px2 < 1)
                 {
-                    continue;
+                    continue; // nothing left to trace (kit.trace takes regions of 1 m² and more)
                 }
 
-                regions.Add(new DecodedRegion(name, info.Kind, outer, Round(info.Low), Round(info.High), info.Climb, pp.AreaPx * px2, info.Slope));
+                double low = info.Low, high = info.High;
+                if (along is (double t0, double t1) && t1 - t0 > 1e-6 && info.Climb is { } c2)
+                {
+                    double[] ts = pp.Outer.Select(q => (q.X * c2.X) + (q.Y * c2.Y)).ToArray();
+                    (low, high) = (info.Low + ((info.High - info.Low) * (ts.Min() - t0) / (t1 - t0)), info.Low + ((info.High - info.Low) * (ts.Max() - t0) / (t1 - t0)));
+                }
+
+                regions.Add(new DecodedRegion(name, info.Kind, outer, Round(low), Round(high), info.Climb, pp.AreaPx * px2, info.Slope));
             }
         }
 

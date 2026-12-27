@@ -32,9 +32,6 @@ namespace Ged.Automation.Rendering;
 /// </summary>
 internal static class LevelRenderer
 {
-    /// <summary>The framing margin on each side, as a fraction of the framed extent.</summary>
-    private const float Margin = 0.05f;
-
     /// <summary>The plan clear colour — a sentinel for "nothing drawn" (replaced by the solid hatch).</summary>
     private static readonly Vector4 PlanSentinel = new(1f, 0f, 1f, 1f);
 
@@ -73,26 +70,18 @@ internal static class LevelRenderer
             cut = planY + spec.Thickness;
             bottom = planY - spec.Below;
 
-            // A whole-level plan frames the storey: the geometry reaching into the slice.
+            // A whole-level plan frames the storey: the geometry reaching into the slice. A region plan frames the region
+            // as given (so plans of one region line up with each other and with a reference picture of it).
             if (framedOn == "level" && index.BoundsInBand(bottom, cut) is (Vector3 bmin, Vector3 bmax))
             {
                 (boxMin, boxMax) = (bmin, bmax);
                 framedOn = "level (geometry in the slice)";
             }
-
-            // A region plan shows the part of the region the slice has geometry in: a region drawn round several storeys
-            // (or the whole level) does not leave the storey a corner of an empty frame.
-            if (framedOn == "region" && index.BoundsInBand(bottom, cut) is (Vector3 gmin, Vector3 gmax))
-            {
-                var lo = new Vector3(MathF.Max(boxMin.X, gmin.X), boxMin.Y, MathF.Max(boxMin.Z, gmin.Z));
-                var hi = new Vector3(MathF.Min(boxMax.X, gmax.X), boxMax.Y, MathF.Min(boxMax.Z, gmax.Z));
-                if (hi.X - lo.X >= 1f && hi.Z - lo.Z >= 1f && (lo != boxMin || hi != boxMax))
-                {
-                    (boxMin, boxMax) = (lo, hi);
-                    framedOn = "region (geometry in the slice)";
-                }
-            }
         }
+
+        // The margin round the framed box (orthographic views): none round a region unless asked, so the image shows
+        // exactly the region given; a little round the level's, a room's or an object's geometry.
+        float margin = spec.Margin ?? (framedOn == "region" ? 0f : RenderSpec.DefaultMargin);
 
         // An orthographic view (plan, top, ...) without a fixed image size takes the framed box's proportions — the
         // region, the room, or the storey's or level's geometry — so a long, narrow level or region fills the frame
@@ -115,7 +104,7 @@ internal static class LevelRenderer
             (float rMin, float rMax) = Extent(boxMin, boxMax, r);
             (float uMin, float uMax) = Extent(boxMin, boxMax, u);
             float extR = MathF.Max(rMax - rMin, 0.5f), extU = MathF.Max(uMax - uMin, 0.5f);
-            float half = MathF.Max(extU * 0.5f, extR * 0.5f / cam.AspectRatio) * (1f + (2f * Margin));
+            float half = MathF.Max(extU * 0.5f, extR * 0.5f / cam.AspectRatio) * (1f + (2f * margin));
             cam.OrthoZoom = MathF.Max(half, 0.5f);
             Vector3 boxCenter = (boxMin + boxMax) * 0.5f;
             Vector3 center = (r * ((rMin + rMax) * 0.5f)) + (u * ((uMin + uMax) * 0.5f)) + (f * Vector3.Dot(f, boxCenter));
@@ -129,8 +118,9 @@ internal static class LevelRenderer
             cam.Position = center;
 
             // Make room for the legend when the level would fill the frame under it: shrink the level
-            // into the image beside (or below) the legend panel, whichever keeps it larger.
-            if ((spec.Overlays & RenderOverlays.Legend) != 0)
+            // into the image beside (or below) the legend panel, whichever keeps it larger. A region keeps its exact
+            // framing (the legend then sits over it).
+            if ((spec.Overlays & RenderOverlays.Legend) != 0 && framedOn != "region")
             {
                 PlanSlice? slice = plan ? new PlanSlice(planY, cut, bottom, index, Array.Empty<bool>()) : null;
                 var estimator = new OverlayPainter(new RgbaCanvas(w, h, new byte[w * h * 4]), cam, spec, ortho, slice, doc, index, holes);
@@ -143,7 +133,7 @@ internal static class LevelRenderer
                 };
                 (int lw, int lh, int pad) = estimator.EstimateLegend(title, movers is { Count: > 0 });
                 float wpp = cam.WorldPerPixel(Vector3.Zero, h);
-                float boxW = extR * (1f + (2f * Margin)) / wpp, boxH = extU * (1f + (2f * Margin)) / wpp;
+                float boxW = extR * (1f + (2f * margin)) / wpp, boxH = extU * (1f + (2f * margin)) / wpp;
 
                 // The legend fits beside the level, or over a corner of the frame the level leaves empty (an L- or
                 // S-shaped level); only otherwise is the level shrunk into the rest of the image.
@@ -152,7 +142,7 @@ internal static class LevelRenderer
                 int columnW = w - lw - (2 * pad), bandH = h - lh - (2 * pad);
                 if (!fits && columnW > w / 3 && bandH > h / 3)
                 {
-                    float scale = 1f + (2f * Margin);
+                    float scale = 1f + (2f * margin);
                     float wppColumn = MathF.Max(extR * scale / columnW, extU * scale / h);
                     float wppBand = MathF.Max(extR * scale / w, extU * scale / bandH);
                     if (wppColumn <= wppBand)
@@ -300,7 +290,7 @@ internal static class LevelRenderer
             bool openBelow = openPixels > 0;
             if (heights is not null)
             {
-                heightsLayer = HeightsLayer.Paint(canvas, cam, heights, cut, solid, openMask, pureHeights);
+                heightsLayer = HeightsLayer.Paint(canvas, cam, heights, cut, solid, openMask, pureHeights, spec.HeightsRange);
             }
 
             var painterPlan = new PlanSlice(planY, cut, bottom, index, solid);
@@ -313,7 +303,7 @@ internal static class LevelRenderer
 
         if (heights is not null)
         {
-            heightsLayer = HeightsLayer.Paint(canvas, cam, heights, index.Max.Y + 1f, null, null, pureHeights);
+            heightsLayer = HeightsLayer.Paint(canvas, cam, heights, index.Max.Y + 1f, null, null, pureHeights, spec.HeightsRange);
         }
 
         return Finish(new OverlayPainter(canvas, cam, spec, ortho, null, doc, index, holes) { Heights = heightsLayer });
@@ -335,6 +325,7 @@ internal static class LevelRenderer
             Vector3 right = cam.Right, up = cam.Up;
             double[]? origin = null;
             RenderPixelAxesDto? axes = null;
+            RenderBoxDto? imageWorld = null;
             string mapping;
             if (ortho)
             {
@@ -346,6 +337,8 @@ internal static class LevelRenderer
                 }
 
                 origin = VSig(o);
+                Vector3 far = o + (right * (w * wpp)) - (up * (h * wpp));
+                imageWorld = new RenderBoxDto { Min = VSig(Vector3.Min(o, far)), Max = VSig(Vector3.Max(o, far)) };
                 axes = new RenderPixelAxesDto { X = VSig(right * wpp), Y = VSig(-up * wpp) };
                 (string ah, int hi) = AxisName(right);
                 (string av, int vi) = AxisName(up);
@@ -396,6 +389,8 @@ internal static class LevelRenderer
                 Plan = plan ? new RenderPlanDto { Y = Dto.R(planY), YSource = ySource, Cut = Dto.R(cut), Bottom = Dto.R(bottom), WallSegments = wallSegments } : null,
                 Framing = new RenderBoxDto { Min = V(boxMin), Max = V(boxMax) },
                 FramedOn = framedOn,
+                Margin = ortho ? Dto.R(margin) : null,
+                ImageWorld = imageWorld,
                 Overlays = RenderSpec.Names(painter.Drawn),
                 Icons = plan ? null : spec.Icons,
                 Sky = sky,
@@ -407,6 +402,8 @@ internal static class LevelRenderer
                 Heights = painter.HeightsResult ?? (heightsLayer is null ? null : new RenderHeightsDto
                 {
                     Range = new[] { heightsLayer.Min, heightsLayer.Max },
+                    RangeSource = heightsLayer.RangeFixed ? "range" : "floor",
+                    Floor = heightsLayer.Reading.Floor,
                     Colormap = HeightsLayer.ColormapText,
                     ContourStep = heightsLayer.ContourStep,
                     Lowest = HeightsLayer.Point(heightsLayer.Reading.Lowest),

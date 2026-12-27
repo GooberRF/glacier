@@ -97,6 +97,12 @@ public interface IAutomationHost
     /// <summary>The compiled-geometry state of the open document (dirty / preview / lighting-dirty).</summary>
     LevelBuildState BuildState { get; }
 
+    /// <summary>
+    /// Re-reads the mounted install's loose folders (<see cref="GameMount.Rescan"/>) and drops what the host cached
+    /// about their textures. Null when no install is mounted.
+    /// </summary>
+    AssetRescanResult? RefreshAssets();
+
     /// <summary>Where commands may read and write files.</summary>
     PathAllowList PathPolicy { get; }
 

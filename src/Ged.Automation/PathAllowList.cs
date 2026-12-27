@@ -11,8 +11,8 @@ namespace Ged.Automation;
 /// when it lies under one of the allowed folders — the open level's folder, the RF install's
 /// <c>user_maps</c>, the scripts library — or is one of the exact paths the user typed on the command
 /// line (headless runs only; requests arriving over the editor bridge never add explicit paths).
-/// Paths are compared fully-resolved (so <c>..</c> segments cannot escape a folder) and
-/// case-insensitively on Windows.
+/// Paths are compared fully-resolved (<see cref="ResolveLinks"/>: neither <c>..</c> segments nor a junction or
+/// symbolic link can escape a folder) and case-insensitively on Windows.
 /// </summary>
 public sealed class PathAllowList
 {
@@ -86,7 +86,7 @@ public sealed class PathAllowList
 
     /// <summary>True when scripts may read <paramref name="path"/>: allowed for writing, or named with <see cref="AllowExplicitRead"/>.</summary>
     public bool IsReadAllowed(string path) =>
-        !string.IsNullOrWhiteSpace(path) && (IsAllowed(path) || _explicitRead.Any(p => string.Equals(p, Normalize(path), Cmp)));
+        !string.IsNullOrWhiteSpace(path) && (IsAllowed(path) || SameAsAny(_explicitRead, path));
 
     /// <summary>
     /// The script-facing read check (<c>level.import_mesh</c>): returns the resolved path, or throws a
@@ -126,7 +126,7 @@ public sealed class PathAllowList
     }
 
     /// <summary>True when <paramref name="path"/> was named explicitly by the user.</summary>
-    public bool IsExplicit(string path) => _explicit.Any(p => string.Equals(p, Normalize(path), Cmp));
+    public bool IsExplicit(string path) => SameAsAny(_explicit, path);
 
     /// <summary>True when <paramref name="path"/> is explicit or lies under an allowed folder.</summary>
     public bool IsAllowed(string path)
@@ -136,23 +136,30 @@ public sealed class PathAllowList
             return false;
         }
 
-        string full = Normalize(path);
-        if (_explicit.Any(p => string.Equals(p, full, Cmp)))
-        {
-            return true;
-        }
-
-        foreach (string root in Roots)
-        {
-            string prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-            if (full.StartsWith(prefix, Cmp))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return IsExplicit(path) || Roots.Any(root => IsUnder(path, root));
     }
+
+    /// <summary>
+    /// True when <paramref name="path"/> lies inside <paramref name="folder"/> once the links in both are resolved.
+    /// False when either cannot be resolved.
+    /// </summary>
+    public static bool IsUnder(string path, string folder)
+    {
+        if (ResolveLinks(path) is not { } full || ResolveLinks(folder) is not { } root)
+        {
+            return false;
+        }
+
+        string prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        return full.StartsWith(prefix, Cmp);
+    }
+
+    /// <summary>True when both paths name the same file once links are resolved.</summary>
+    public static bool SameFile(string a, string b) =>
+        string.Equals(Normalize(a), Normalize(b), Cmp)
+        || (ResolveLinks(a) is { } full && string.Equals(full, ResolveLinks(b), Cmp));
+
+    private static bool SameAsAny(List<string> files, string path) => files.Any(f => SameFile(f, path));
 
     /// <summary>Throws an <see cref="AutomationException"/> (<c>path_not_allowed</c>) unless allowed.</summary>
     public string Require(string path, string purpose)
@@ -177,4 +184,45 @@ public sealed class PathAllowList
 
     /// <summary>Fully resolves a path (relative paths against the current directory).</summary>
     public static string Normalize(string path) => Path.GetFullPath(path.Trim());
+
+    /// <summary>
+    /// The path a file operation on <paramref name="path"/> really reaches: every existing folder of it (and the
+    /// file itself) that is a junction or symbolic link is replaced by its final target, and the part that does not
+    /// exist yet is kept. Null when a link cannot be followed (a loop, an unreadable link), so callers refuse it.
+    /// </summary>
+    public static string? ResolveLinks(string path)
+    {
+        try
+        {
+            return ResolveLinks(Normalize(path), depth: 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string ResolveLinks(string full, int depth)
+    {
+        const int MaxDepth = 32;
+        if (depth > MaxDepth)
+        {
+            throw new IOException("Too many links.");
+        }
+
+        // Folder by folder from the root: asking only the deepest existing folder misses a link further up.
+        string root = Path.GetPathRoot(full) ?? string.Empty;
+        string current = root;
+        foreach (string part in full[root.Length..].Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string next = Path.Combine(current, part);
+            FileSystemInfo entry = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            current = entry.LinkTarget is not null && entry.ResolveLinkTarget(returnFinalTarget: true) is { } target
+                ? ResolveLinks(target.FullName, depth + 1)
+                : next;
+        }
+
+        return current;
+    }
 }

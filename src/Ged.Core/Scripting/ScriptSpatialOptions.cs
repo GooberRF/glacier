@@ -56,6 +56,14 @@ public static partial class ScriptOptionSets
         new("max_samples", "integer", "600000", SamplesDoc),
         new("timeout_s", "number", "60", TimeoutDoc));
 
+    public static readonly ScriptOptionSet SpatialLighting = new("spatial.lighting",
+        new("region", "list of 6 numbers", "nil", RegionDoc),
+        new("around", Point, "nil", "Instead of region: only the texels within radius metres of this point."),
+        new("radius", "number", "nil", "With around: the radius (m)."),
+        new("max", "integer", "20", "At most this many rooms listed (largest lit floor first)."),
+        new("min_floor", "number", "20", "Rooms with less lit floor than this (m²) are left out of the list (they still count in the totals)."),
+        new("build", "string", "\"none\"", BuildDoc));
+
     public static readonly ScriptOptionSet SpatialArea = new("spatial.area_report",
         new("region", "list of 6 numbers", "nil", RegionDoc),
         new("around", Point, "nil", "Instead of region: everything within radius metres of this point."),

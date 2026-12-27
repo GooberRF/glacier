@@ -81,10 +81,12 @@ public sealed class KitTrialFixesTests
             return string.format("%d;%d;%d;%d;%d", #ls, #lh, #lc, leg2, #lp)
             """);
         int[] v = run.Result.ReturnValue!.Split(';').Select(int.Parse).ToArray();
-        Assert.InRange(v[0] * 100.0 / (16 * 20), 1.7, 3.0);   // a 320 m² side room: about 2 per 100 m², not a 5 m grid of 12
-        Assert.InRange(v[1] * 100.0 / (24 * 24), 1.7, 2.6);   // a tall hall gets fewer per m²
-        Assert.True(v[2] >= 15, $"a 70 m two-leg corridor got only {v[2]} lights");
-        Assert.True(v[3] >= 7, $"the second leg got only {v[3]} lights");
+        // The stock plan: short lights on the walls and over the floor, as densely as the retail levels light their rooms
+        // (corpus lights per 100 m², retail dm p25-p95 2.2-9.7), never a 5 m grid of long lights.
+        Assert.InRange(v[0] * 100.0 / (16 * 20), 2.2, 8.0);   // a 320 m² side room
+        Assert.InRange(v[1] * 100.0 / (24 * 24), 1.5, 6.0);   // a tall hall gets fewer per m²
+        Assert.True(v[2] >= 10, $"a 70 m two-leg corridor got only {v[2]} lights"); // a pool every 6 m
+        Assert.True(v[3] >= 5, $"the second leg got only {v[3]} lights");
         Assert.True(v[4] >= 10, $"light_path along the corridor placed {v[4]} lights");
     }
 

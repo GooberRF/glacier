@@ -158,8 +158,41 @@ internal static class McpCommand
         Func<(Ged.Rendering.Graphics.GraphicsDevice Device, string Name)>? device = null)
     {
         HostFactories hosts = HostFactory(options, scratch, log, env);
-        var backend = new HeadlessBackend(hosts.NewHost(hosts.RfDir), Policy(options), hosts.NewRenderHost, device ?? env.RenderDevice, AutomationCommands.NewSessionId());
-        return new McpToolService(backend, options, scratch, log) { RenderMounts = hosts.Mounts };
+        HeadlessAutomationHost host = hosts.NewHost(hosts.RfDir);
+        host.AssetsRefreshed = hosts.Mounts.Invalidate; // renders use their own mount of the same install
+        var backend = new HeadlessBackend(host, Policy(options), hosts.NewRenderHost, device ?? env.RenderDevice, AutomationCommands.NewSessionId());
+        var service = new McpToolService(backend, options, scratch, log) { RenderMounts = hosts.Mounts };
+        if (options.OpenLevel is { } level)
+        {
+            try
+            {
+                OpenAtStart(host, level);
+            }
+            catch
+            {
+                service.Dispose();
+                throw;
+            }
+
+            log.WriteLine($"glacier-cli mcp: opened {level}");
+        }
+
+        return service;
+    }
+
+    /// <summary>
+    /// Opens the <c>--open</c> level. It runs outside the session's policy: the person starting the server chose the
+    /// level, so a read-only session can serve it.
+    /// </summary>
+    private static void OpenAtStart(HeadlessAutomationHost host, string level)
+    {
+        // A headless host runs commands on the calling thread, so this never blocks on another one.
+        AutomationResponse opened = new AutomationCommands(host)
+            .ExecuteAsync(new AutomationRequest("open", new JsonObject { ["path"] = level })).GetAwaiter().GetResult();
+        if (!opened.Ok)
+        {
+            throw new AutomationException(opened.Error?.Code ?? AutomationErrorCodes.Io, $"--open: {opened.Error?.Message ?? "the level could not be opened."}");
+        }
     }
 
     private static AutomationPolicy Policy(McpLaunchOptions options) =>

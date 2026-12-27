@@ -879,7 +879,7 @@ public sealed partial class SpatialAnalysis
         {
             // Thin members (beams, posts, pilasters) read from the brushes: grain along each, no repeats across it.
             var memberIssues = new List<UvQualityIssue>();
-            uv["members"] = Editing.UvMembers.Measure(_level.Brushes(), TexSize, _level.TextureGrain, memberIssues);
+            uv["members"] = Editing.UvMembers.Measure(_level.Brushes(), TexSize, _level.TextureGrain, _level.TexturePattern, memberIssues);
             uvIssues.AddRange(memberIssues.OrderByDescending(i => i.Extent).Take(16));
         }
 

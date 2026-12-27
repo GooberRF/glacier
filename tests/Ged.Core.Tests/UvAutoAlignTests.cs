@@ -97,21 +97,55 @@ public sealed class UvAutoAlignTests
     }
 
     [Fact]
-    public void The_Box_Map_Mirrors_Half_The_Walls_And_The_Measurement_Says_So()
+    public void The_Box_Map_Reads_Every_Wall_The_Right_Way_Round_As_Red_Does()
     {
+        // RED's box map (RED.exe FUN_00499820) negates U on the walls facing -X and +Z, so no wall reads mirrored.
         Brush room = Box(12, 4, 10, new Vec3(0, 2, 0), air: true, roles: true);
         foreach (Face f in room.Geometry.Faces)
         {
             UvOps.BoxMap(room.Geometry, f, room.Rotation, room.Position, 64, 256, 256);
         }
 
-        Assert.Equal(0.5, Measure(room)["walls"]!["handedness_major"]!.GetValue<double>(), 1);
+        Assert.Equal(1.0, Measure(room)["walls"]!["handedness_major"]!.GetValue<double>(), 3);
         var issues = new List<UvQualityIssue>();
         UvQuality.Measure(UvQuality.FacesOf(new[] { room }, Array.Empty<string>()), _ => (256, 256), issues);
-        Assert.Equal(2, issues.Count(i => i.Kind == "mirrored"));
+        Assert.Equal(0, issues.Count(i => i.Kind == "mirrored"));
 
         UvAutoAlign.Apply(new[] { room }, Options);
         Assert.Equal(1.0, Measure(room)["walls"]!["handedness_major"]!.GetValue<double>(), 3);
+    }
+
+    [Fact]
+    public void The_Box_Map_Follows_Reds_Signs_On_Every_Axis()
+    {
+        // RED.exe FUN_00499820: X faces U = z (negated facing -X), Z faces U = x (negated facing +Z), V = -y; Y faces
+        // U = x (negated facing +Y), V = +z. Stock brush faces follow it (levelsm, levels1).
+        Brush b = Box(4, 4, 4, new Vec3(0, 0, 0));
+        foreach (Face f in b.Geometry.Faces)
+        {
+            UvOps.BoxMap(b.Geometry, f, b.Rotation, b.Position, 64, 256, 256);
+        }
+
+        foreach (Face f in b.Geometry.Faces)
+        {
+            Vec3 n = f.Plane.Normal;
+            (Vec3d gu, Vec3d gv) = Grad(b, f);
+            if (Math.Abs(n.X) > 0.9)
+            {
+                Assert.Equal(n.X > 0 ? 0.25 : -0.25, gu.Z, 4);
+                Assert.Equal(-0.25, gv.Y, 4);
+            }
+            else if (Math.Abs(n.Z) > 0.9)
+            {
+                Assert.Equal(n.Z > 0 ? -0.25 : 0.25, gu.X, 4);
+                Assert.Equal(-0.25, gv.Y, 4);
+            }
+            else
+            {
+                Assert.Equal(n.Y > 0 ? -0.25 : 0.25, gu.X, 4);
+                Assert.Equal(0.25, gv.Z, 4);
+            }
+        }
     }
 
     [Fact]

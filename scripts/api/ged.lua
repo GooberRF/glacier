@@ -7,6 +7,8 @@ ged = {}
 ged.allow_destructive = nil  --- boolean
 --- The script API major version this build implements (2).
 ged.api_version = nil  --- number
+--- Seconds (a float) since the run started, from a monotonic wall clock (host operations count); time a step as ged.clock() - t0. The sandbox has no os.clock.
+function ged:clock() end  --- returns number
 --- Asks the user to confirm message and returns true or false; always false in Dry-Run, always true with --@allow-destructive.
 function ged:confirm(message) end  --- returns boolean
 --- The scripting conventions as plain text: units, axes, rotation, CSG time order, texture roles, undo, hole checks.
@@ -47,6 +49,8 @@ level.alpine = nil  --- props
 ---   max_samples: integer = 600000 — Floor-lattice sample budget; above it the 0.5 m pitch doubles (coarser, faster).
 ---   timeout_s: number = 120 — Measurement time limit in seconds.
 function level:audit(args) end  --- returns table
+--- With a number: the brush with this UID, or nil (as level.object(uid); creates nothing). With a table, level.brush{…} creates a brush.
+function level:brush(uid) end  --- returns brush
 --- Creates a brush (metres; pos = centre, size = {w,h,d} full extents) at the end of time. Returns the brush. air=true carves, solid adds.
 ---   shape: string = "box" — box, cylinder, cone, sphere, wedge or quad.
 ---   pos: vec = {0, 0, 0} — The brush centre in world metres.
@@ -145,7 +149,7 @@ level.groups = nil  --- group[]
 function level:import_mesh(args) end  --- returns mesh_import
 --- Every mover in the level, in file order (mover[]).
 level.movers = nil  --- mover[]
---- The level object with this UID, or nil — the handle for a uid an audit finding, a report or a log names (find_uid under another name; brushes: level.find_brush).
+--- The level object with this UID, or nil — the handle for a uid an audit finding, a report or a log names (find_uid under another name; brushes: level.brush(uid)).
 function level:object(uid) end  --- returns object
 --- Every level object as object[] (iterate with ipairs).
 level.objects = nil  --- object[]
@@ -250,10 +254,14 @@ assets = {}
 assets.available = nil  --- boolean
 --- A brush_query over the brushes with at least one face using this texture.
 function assets:brushes_using(texture) end  --- returns brush_query
+--- Every asset the level references (textures, meshes, sounds, ...) as asset_dependency[]: name, kind, status ("stock", "custom", "missing", "unknown"), source and number of references.
+function assets:dependencies() end  --- returns asset_dependency[]
 --- True when the mounted asset library has a file with this name (e.g. "rock02.tga").
 function assets:exists(name) end  --- returns boolean
 --- True when the level references this asset (texture, mesh, sound…) anywhere.
 function assets:is_used(name) end  --- returns boolean
+--- Re-reads the install's loose asset folders so files added since (e.g. in user_maps/textures) can be used; returns an asset_refresh (added, removed). Changes no level data.
+function assets:refresh() end  --- returns asset_refresh
 --- Replaces texture old with new on every brush face in the level (one undo step) and returns how many faces changed.
 function assets:replace_texture(old_texture, new_texture) end  --- returns number
 --- Every texture the level uses as texture_info[], sorted by name: stock = every player has it; unresolved ones have exists = false. The portability check.
@@ -543,6 +551,7 @@ function geo:taper(args) end  --- returns brush_query
 ---   sides: integer = 8 — Cave only: points per ring (6 to 14).
 ---   segments: integer = from spacing and the climb — Segments per leg (give segments or spacing).
 ---   spacing: number = max(3, radius) (cave) / width / 2 (canyon) — Target distance between stations, metres.
+---   landings: string = "turns" — "turns": a climbing leg keeps a level landing at every turn. "auto": a turn between legs climbing the same way keeps the grade (a twisted floor, as a spiral ramp's); landings stay where the climb levels out or reverses, or the turn cannot fold cleanly.
 ---   seed: integer = 1 — The random stream (an integer); the same options and seed give the same brushes. Every brush is tagged geo.seed.
 ---   min_clear_width: number = 1.8 — The walkway width the floor must hold along the path, metres (0 skips the check).
 ---   min_headroom: number = 2 — The clear height over that walkway, metres (0 skips the check).
@@ -605,6 +614,14 @@ function spatial:freshness() end  --- returns table
 function spatial:graph(args) end  --- returns table
 --- Every item: category, route-traffic percentile, pocket membership, nearest weapon/powerup; plus the level figures.
 function spatial:item_report() end  --- returns table
+--- Baked lighting from the stored lightmaps: floor / wall / ceiling luminance, wall_to_floor, ceiling_to_floor, upper_to_lower_wall and cv, overall and per room. Bake first (ops.light()).
+---   region: list of 6 numbers = nil — Only this box: {minx, miny, minz, maxx, maxy, maxz} in metres.
+---   around: vec | {x, y, z} | handle = nil — Instead of region: only the texels within radius metres of this point.
+---   radius: number = nil — With around: the radius (m).
+---   max: integer = 20 — At most this many rooms listed (largest lit floor first).
+---   min_floor: number = 20 — Rooms with less lit floor than this (m²) are left out of the list (they still count in the totals).
+---   build: string = "none" — "sealed" runs ops.build() first (applied, like ops.build; not in a dry run) so the current brushes are measured; "none" measures the stored geometry.
+function spatial:lighting(args) end  --- returns table
 --- Locations of one kind, worst first: chokepoints, pockets, dead_ends, bare_cells, undressed_cells, sightlines, exposed_spawns, exposed_spots, items, spawns_far_from_items, spaces, …
 function spatial:locations(kind, max) end  --- returns table
 --- True when nothing blocks the straight line between two points (vec, {x, y, z} or an object/brush handle). Instant.
@@ -678,11 +695,12 @@ ref = {}
 ---   rotation: number = 0 — Instead of up: the heading of the picture's top in degrees (0 = +Z, 90 = +X).
 ---   path: string = current — Use this picture (and make it current) instead of the one ref.open registered.
 function ref:calibrate(args) end  --- returns table
---- The level's walkable floor vs the mask: {score, iou, iou_tol, walls_mean_m, missing_m2, extra_m2, worst = {{kind, area_m2, box_world, center}}}; out writes an overlay.
+--- The walkable floor players reach vs the mask (floor = "all": every standable floor): {score, iou, iou_tol, walls_mean_m, missing_m2, extra_m2, worst, floor}; out writes an overlay.
 ---   mask: string = the last ref.mask — A mask .png the picture's size (white = playable) instead of the last ref.mask.
 ---   out: string = none — Write the overlay .png: picture dimmed, floor cyan, missing red, extra orange, mask edge yellow, worst regions boxed.
 ---   crop: {x, y, w, h} = the mask's bounds + margin — Compare only this window of the picture.
 ---   y: {min, max} = all heights — Only floor between these heights (one storey).
+---   floor: string = "reachable" — "reachable": the walkable floor players reach from the spawns (no rock ledges, sealed rooms or plinth tops; all floor without spawns), as the heights render reads it; "all": every standable floor.
 ---   worst: number = 5 — How many worst regions to list.
 ---   build: string = "none" — "sealed" runs ops.build() first so the current brushes are measured.
 ---   path: string = current — Use this picture (and make it current) instead of the one ref.open registered.
@@ -704,7 +722,9 @@ function ref:grid(args) end  --- returns table
 ---   ignore: {{x, y, w, h}, ...} = none — Rectangles to leave out (a legend panel, a caption); the legend's striped colour bar is skipped on its own.
 ---   cell: number = about 0.25 m — The height grid's cell in pixels.
 ---   min_area: number = 2 — The smallest flat region, ramp or flight of stairs reported (m²).
----   simplify: number = 0.1 — Outline tolerance in metres (neighbouring regions keep their shared seams within it).
+---   simplify: number = 0.3 — Outline tolerance in metres: pixel stairs straightened (neighbouring regions keep their shared seams within it).
+---   merge: boolean = true — Merge neighbouring flats at one height and ramps or flights on one plane (no drop line between).
+---   islands: number = 6 — Regions under this many m² mostly enclosed by one neighbour join it (crate tops, props); 0 keeps them.
 ---   out: string = none — Write a check overlay .png: the picture with every region outlined and named with its height (flat +y, ramp / stairs low→high) and the drop edges.
 ---   path: string = current — Same as image.
 function ref:heights(args) end  --- returns table
@@ -746,6 +766,16 @@ function ref:mask(args) end  --- returns table
 ---   overlay: string = none — Write an overlay .png (the picture, mask green, outlines).
 ---   path: string = current — Use this picture (and make it current) instead of the one ref.open registered.
 function ref:mask_edit(args) end  --- returns table
+--- Picks the stock sky (textures, fog, ambient) closest in colour to a shot's sky pixels (crop, polygon, pose or the top quarter); returns {best, matches, sky, fog_color} for kit.dress_trace{sky = ...}.
+---   shot: string = the current picture — The screenshot showing the sky (does not change ref's current picture).
+---   path: string = the current picture — Same as shot.
+---   crop: {x, y, w, h} = the top quarter — The sky in source pixels.
+---   polygon: {{x, y}, ...} = none — Instead of crop: only the pixels inside this outline (the sky between rims).
+---   pose: table = none — Instead of crop: the shot's pose ({x, y?, z, yaw, pitch?, fov?}); the sky is what the build leaves open from it (build the level first).
+---   eye: number = 1.7 — With pose: eye height over the floor when pose.y is not given.
+---   n: number = 3 — How many setups to list (1-8).
+---   out: string = none — Write a contact sheet .png: the sky pixels beside the ranked sky textures.
+function ref:match_sky(args) end  --- returns table
 --- Ranks library textures against a crop of a shot (a wall, floor, trim) by Lab colour and pattern; returns {matches = {{name, score}}, best, path} and writes a contact sheet.
 ---   shot: string = the current picture — The screenshot, render or mockup to read (does not change ref's current picture).
 ---   path: string = the current picture — Same as shot.
@@ -770,17 +800,26 @@ function ref:open(path) end  --- returns table
 ---   mode: string = "lit" — lit | textured (the game renderer; grey ray-cast shading where none) | shaded.
 ---   build: string = "none" — "sealed" runs ops.build() first.
 function ref:shot_compare(args) end  --- returns table
+--- Compares a lit render of the build from a pose with the shot, band by band (floor, wall, ceiling, open sky) in stops: {error, stops, bands, advice}; drive error down.
+---   shot: string — Required: the eye-level screenshot (png, jpg...), relative to the level's folder.
+---   pose: table — Required: {x, y?, z, yaw, pitch?, fov?} (a shot_locate pose as is); y = eye height in world (default: floor below + eye); yaw 0 = +Z, 90 = +X.
+---   out: string = none — Also write the shot | lit build side by side (.png).
+---   fov: number = pose.fov or 90 — Horizontal field of view override (degrees).
+---   eye: number = 1.7 — Eye height over the floor when pose.y is not given.
+---   panel: number = 240 — Height in pixels both pictures are compared at.
+---   build: string = "none" — "sealed" runs ops.build() first.
+function ref:shot_exposure(args) end  --- returns table
 --- Estimates a shot's lighting: light colours from its highlights, ambient from its darkest quarter, fog from its top; returns light_color, intensity, ambient_color, fog_color, summary.
 ---   shot: string = the current picture — The screenshot or render to read (does not change ref's current picture).
 ---   path: string = the current picture — Same as shot.
 ---   crop: {x, y, w, h} = the whole picture — Only this part of the shot (one area of a multi-area mockup).
 ---   polygon: {{x, y}, ...} = none — Instead of crop: only the pixels inside this outline.
 function ref:shot_lighting(args) end  --- returns table
---- Finds the camera of an eye-level screenshot in the current build (edge match, coarse to fine): {best = {pose, score}, poses = {...}, seconds}; out writes shot | render | edges.
+--- Finds the camera of an eye-level screenshot in the build (edge match, eye height over floor players reach): {best = {pose, score}, poses, storeys, seconds}; out writes the check.
 ---   shot: string — Required: the eye-level screenshot (png, jpg...), relative to the level's folder.
 ---   fov: number = 90 — The shot's horizontal field of view in degrees (RF's default view is 90).
 ---   eye: number = 1.7 — Camera height above the floor it stands on (m).
----   search: {box?, step?, yaw?, floor?} = whole floor, 1.5 m — box = {x0, z0, x1, z1}; step = position spacing (m); yaw = {heading, +-range}; floor = only floors within 0.75 m of this y.
+---   search: {box?, step?, yaw?, floor?, reachable?} = reachable floor, 1.5 m — box = {x0, z0, x1, z1}; step = position spacing (m); yaw = {heading, +-range}; floor = the storey: a floor y (within 0.75 m) or {low, high}; reachable = false also searches floor no player reaches (roofs, ledges, prop tops).
 ---   pitch: number = 10 — Largest |pitch| searched (degrees); 0 = level camera.
 ---   keep: number = 3 — How many distinct poses to return (1-6).
 ---   out: string = none — Write shot | build render | edge overlay (.png) for the best pose.
@@ -916,7 +955,7 @@ function kit.platform(t) end  --- returns platform
 ---   height: number — Required: pillar height in metres.
 ---   size: number = kit.defaults.pillar_size (1) — Side (box) or diameter (cylinder) in metres.
 ---   shape: string = "box" — "box" or "cylinder".
----   sides: integer = 12 — Cylinder segments (cylinder only).
+---   sides: integer = 12 (fewer when the level nears its surface budget, kit.defaults.detail_budget) — Cylinder segments (cylinder only).
 ---   detail: boolean = false — Make the pillars detail.
 ---   group: boolean = true — Group the pillars under the row's name.
 ---   texture: string = kit.defaults.texture (nil: textures below) — One texture for every face.
@@ -926,12 +965,12 @@ function kit.pillar_row(t) end  --- returns pillars
 ---   name: string = sky_room<n> — Names the sky box (tags) and its effect (<name>_effect).
 ---   pos: vec = 64 m beyond the level's +X edge — The floor point of the sky box; keep it out of the play space.
 ---   size: vec = {6, 6, 6} — Interior size of the sky box in metres.
----   texture: string = kit.defaults.sky_texture — The sky texture on every face of the box.
+---   texture: string|table = kit.defaults.sky_texture — The sky texture on every face of the box, or a ref.match_sky result (its best match's texture).
 ---   open: record[] — Rooms or corridors whose ceilings show the sky: their up-facing air faces get show_sky and the sky texture (as kit.road, kit.canyon and kit.space do), so they read as sky in the editor too.
 function kit.sky_room(t) end  --- returns sky
---- A rough cave along a floor path on any heading (geo.tube): structural air segments meeting on identical faces, a floor that is level or a smooth slope (at most 45°) on each leg, and a 1.8 m wide, 2 m high walkway along the path.
+--- A rough cave along a floor path on any heading (geo.tube): structural air segments meeting on identical faces, a floor that is level or a smooth slope (at most 45°) on each leg and keeps its grade through the turns of a steady climb, and a 1.8 m wide, 2 m high walkway along the path.
 ---   name: string = cave<n> — Names the cave (tags, group).
----   path: vec[] — Required: 2 to 256 floor points; legs at least 2 m apart, at most 90° of turn per point and 45° of climb per leg (a climbing leg that turns keeps a level landing at the turn). Start or end it at least 1 m inside a room it joins, at the room's floor height, with the room at least height × (1 + roughness) + 0.1 m high; end it on its start point for a closed loop.
+---   path: vec[] — Required: 2 to 256 floor points; legs at least 2 m apart, at most 90° of turn per point and 45° of climb per leg (see landings for the turns of a climb). Start or end it at least 1 m inside a room it joins, at the room's floor height, with the room at least height × (1 + roughness) + 0.1 m high; end it on its start point for a closed loop.
 ---   radius: number = kit.defaults.cave_radius (3) — Half-width in metres.
 ---   radii: number[] = none — Half-width per path point, interpolated along the path.
 ---   height: number = kit.defaults.cave_height (4.5) — Clear height at the crown, metres.
@@ -941,6 +980,7 @@ function kit.sky_room(t) end  --- returns sky
 ---   segments: integer = from spacing and the climb — Segments per leg (give segments or spacing).
 ---   spacing: number = max(3, radius) — Target distance between stations, metres.
 ---   sides: integer = 8 — Points per ring (6 to 14).
+---   landings: string = "auto" — "auto": a turn between two legs that climb the same way keeps the grade, so a winding climb reads as one ramp (the floor twists through the turn, as a spiral ramp's); a level landing stays where the climb levels out or reverses, and at a turn too gentle or too steep to fold the floor cleanly. "turns": a level landing at every turn of a climbing leg.
 ---   seed: integer = 1 — The random stream; the same options and seed give the same cave.
 ---   allow_tight: boolean = false — Skip the walkway width and headroom guarantee.
 ---   group: boolean = true — Group every brush the call made under the cave's name.
@@ -1048,12 +1088,12 @@ function kit.help(t) end  --- returns string
 ---   budget: number = 0.015 — Largest share of a space's walkable floor that tall props may take (at most 0.02).
 ---   group: boolean = true — Group the dressing brushes under the dressing's name.
 function kit.dress(t) end  --- returns dressing
---- Lights over a room or corridor record, each with a visible fixture. Indoors a room gets a grid sized from its floor area and headroom (about 2.2 lights per 100 m² up to 5 m of headroom, easing to 1.8 in tall halls; never under 1.7 — DESIGN-QUALITY-SPEC §a.3, 1.7–4.5) and a corridor one row, a light every 4 m, along every leg of a kit.corridor{path = …}; each light hangs just under a ceiling fixture (a stock clutter light when the game tables are loaded, else a small full-bright detail lamp) attached to the ceiling measured over its spot. A room open to the sky is lit as the stock outdoor maps are: fewer, stronger lights (about 0.5 per 100 m², range and intensity raised so the floor gets at least 90 % of the light a ceiling grid would give it) on its edges — a lamp on the wall where a wall stands at lamp height, a lamp post beside each doorway and along open edges (a stock post when the tables are loaded and the headroom allows, else a detail post with a full-bright head) — and a post inside the room only where floor would be more than 18 m from every light, never on the straight way between two doorways (a record carrying its plan outline as points, as kit.trace's regions do, is lit as one space along that outline); each fixture also gets a short 5 m glow light (on the wall under a wall lamp, at a post's foot), as the stock maps light their outdoor fixtures. Raised floors, ramps and lowered ceilings move every fixture with them; a light never goes inside a solid (it moves to a free spot, or is skipped with a warning). The fixtures are in the returned list's fixtures field (outdoors the glow lights in its glows field).
+--- Lights over a room or corridor record, each with a visible fixture. Indoors a room is lit as the stock interiors are (calibrated on their lightmaps with spatial.lighting: pools and wall scallops, ceilings darker than floors, not an even fill): lamps on its walls at body height every 7 m (rooms 9 m across and wider, clear of corners and doorways; an upper ring every 7 m in rooms with 6.5 m of headroom or more) and ceiling fixtures on an 8 m grid whose lights shine down as spot cones (a pool on the floor and a short glow at the fixture; under a high ceiling the light hangs at most 5.5 m over the floor); a narrower room gets point lights under its fixtures that reach its walls, and a corridor one row of wide downlight cones, one every 5 m, along every leg of a kit.corridor{path = …}; each ceiling light sits under a fixture (a stock clutter light when the game tables are loaded, else a small full-bright detail lamp) attached to the ceiling measured over its spot, each wall lamp in front of a stock wall lamp (else a detail bracket). A given spacing lays a plain grid of point lights at that spacing instead. A room open to the sky is lit as the stock outdoor maps are: fewer, stronger lights (about 0.5 per 100 m², range and intensity raised so the floor gets at least 90 % of the light a ceiling grid would give it) on its edges — a lamp on the wall where a wall stands at lamp height, a lamp post beside each doorway and along open edges (a stock post when the tables are loaded and the headroom allows, else a detail post with a full-bright head) — and a post inside the room only where floor would be more than 11 m from every light, never on the straight way between two doorways (a record carrying its plan outline as points, as kit.trace's regions do, is lit as one space along that outline); each fixture also gets a short 5 m glow light (on the wall under a wall lamp, at a post's foot), as the stock maps light their outdoor fixtures. Raised floors, ramps and lowered ceilings move every fixture with them; a light never goes inside a solid (it moves to a free spot, or is skipped with a warning). The fixtures are in the returned list's fixtures field (outdoors the glow lights in its glows field).
 ---   room: record — Required: the room or corridor record to light (min/max box; its air brush decides which solids stand in it).
----   spacing: number = from the floor area and headroom; 4 along a corridor — Grid cell size in metres (one light per cell); giving it overrides the area rule (open to the sky: the distance between fixtures along the edges).
+---   spacing: number = the stock plan (wall lamps every 7 m, ceiling lights on an 8 m grid); 5 along a corridor — Grid cell size in metres (one light per cell); giving it lays the plain grid of point lights under the ceiling instead (open to the sky: the distance between fixtures along the edges).
 ---   color: {r, g, b} = the theme's colour, else kit.defaults.light_color — Light colour, 0-255 per channel.
----   range: number = reaches the cell's floor corners (at least kit.defaults.light_range_min); open to the sky: 1.25-1.8 × the farthest floor from its nearest light — Light range in metres.
----   height: number = just under the fixture (fixture = false: 3/4 of the headroom, at most 0.5 m below the ceiling) — Height above the floor under each light, metres (outdoors it sets the wall lamps' height and sizes detail lamp posts instead of the stock one).
+---   range: number = wall lamps 4 m (upper ring 6 m); ceiling lights 1.8 × their height over the floor (5-9 m), a narrow room's 3/4 of its cell's diagonal; with spacing given, reaches the cell's floor corners (at least kit.defaults.light_range_min); open to the sky: 1.25-1.8 × the farthest floor from its nearest light — Light range in metres (giving it also keeps the ceiling lights point lights).
+---   height: number = just under the fixture, at most 0.72 of the headroom and 5.5 m in the stock plan and corridors (fixture = false: 3/4 of the headroom, at most 0.5 m below the ceiling); wall lamps 0.4 × the headroom + 0.7 m (2.2-3.4 m) — Height above the floor under each light, metres (outdoors it sets the wall lamps' height and sizes detail lamp posts instead of the stock one).
 ---   name: string = the room's name — Prefix of the lights' names (<name>_light<i>) and their kit.name tag.
 ---   fixture: boolean|string = true — true: a fixture per light; "brush": always the detail lamp (outdoors: detail lamps and posts); a clutter class name: that class (indoors); false: bare lights.
 ---   theme: string = none — A kit.dress theme: its fixture classes and light colour.
@@ -1123,7 +1163,7 @@ function kit.layout_archetypes(t) end  --- returns archetype[]
 ---   graph: table — Required: a kit.layout graph.
 ---   scale: number = fits about 100 columns — Metres per character.
 function kit.layout_preview(t) end  --- returns preview
---- Builds a layout graph: kit.check_layout first (errors refuse; design-rule violations warn, or refuse with strict = true), then in CSG time order the zone shells (and the open-air void), every link's air, the zones' interiors (stairs, galleries, courts, cover, ...), the links' steps, ramps, landings, lifts and bridges (outside open-air layouts a bridge's deck spans a chasm cut to the sky, link.depth metres deep, default 8), details, the ground (a zone whose ground is "terrain" or "auto", kit.layout{ground}, gets kit.ground's choice: an Alpine terrain over natural ground such as isles and gardens, its spots lifted onto it), the room detail pass (detail: wall trims and pilasters, door frames, ceiling beams, railings, stair finishes, rock formations), lights, and the objectives: spawn groups, CTF flags, the KOTH hill (a Capture_Point_Handler with its trigger) and the payload cart (One Way mover on the track on any heading, Payload_Handler, checkpoints on its keyframes, each linking the attacker and defender spawns that are live while it is the target). A turned zone (rot) is built in its own frame and turned into place about the world origin; free links are built along their routes (one air prism per segment on shared mitre points, half a metre into each zone, the stair or ramp on the longest straight, door jambs set 1/16 m behind the wall planes); joins open the shared boundary. Every brush of a zone is tagged kit.zone = the zone's name (<name>_<zone id>), and that name works as a room name in kit.dress, kit.items and kit.spawn_points. Returns {name, zones[] (id, archetype, name, min, max (world bounds), outline (world plan), rot, floor_y, spots (world), brushes, room, detail), links[] (id, type, a, b, mode (classic, free or join), width, offset, a_side, b_side, path (a free link's route in world metres), length), spawns, objectives, warnings[], violations[], area, detail ({zones, parts, by_part, roles, fallback, notes}: what the detail pass placed), ground ({terrain, brush}: how many zones that asked for terrain or auto got each; such a zone's report carries ground = {mode, choice, reason, inputs, uid, cells, holes})}.
+--- Builds a layout graph: kit.check_layout first (errors refuse; design-rule violations warn, or refuse with strict = true), then in CSG time order the zone shells (and the open-air void), every link's air, the zones' interiors (stairs, galleries, courts, cover, ...), the links' steps, ramps, landings, lifts and bridges (outside open-air layouts a bridge's deck spans a chasm cut to the sky, link.depth metres deep, default 8), details, the ground (a zone whose ground is "terrain" or "auto", kit.layout{ground}, gets kit.ground's choice: an Alpine terrain over natural ground such as isles and gardens, its spots lifted onto it), the room detail pass (detail: wall trims and pilasters, door frames, ceiling beams, railings, stair finishes, rock formations), lights, and the objectives: spawn groups, CTF flags, the KOTH hill (a Capture_Point_Handler with its trigger) and the payload cart (One Way mover on the track on any heading, Payload_Handler, checkpoints on its keyframes, each linking the attacker and defender spawns that are live while it is the target). A turned zone (rot) is built in its own frame and turned into place about the world origin; free links are built along their routes (one air prism per segment on shared mitre points, half a metre into each zone, the stair or ramp on the longest straight, door jambs set 1/16 m behind the wall planes); joins open the shared boundary. Every brush of a zone is tagged kit.zone = the zone's name (<name>_<zone id>), and that name works as a room name in kit.dress, kit.items and kit.spawn_points. Returns {name, zones[] (id, archetype, name, min, max (world bounds), outline (world plan), rot, floor_y, spots (world), brushes, room, detail), links[] (id, type, a, b, mode (classic, free or join), width, offset, a_side, b_side, path (a free link's route in world metres), length), spawns, objectives, warnings[], violations[], area, detail ({zones, parts, library, primitives, fallback_share, by_part, roles, fallback, notes}: what the detail pass placed: library modules, hand-authored stand-ins, and the share that fell back to them), ground ({terrain, brush}: how many zones that asked for terrain or auto got each; such a zone's report carries ground = {mode, choice, reason, inputs, uid, cells, holes})}.
 ---   graph: table — Required: a kit.layout graph (possibly edited).
 ---   name: string = "L" — Prefix of every part's name (and its kit.name tags).
 ---   lights: boolean = true — Place lights in every zone and link.
@@ -1274,12 +1314,13 @@ function kit.detail(t) end  --- returns detail
 ---   y0: number — Required: the foot height (the mass sinks 0.25 m below it so it never floats).
 ---   y1: number — Required: the top height (the highest stratum reaches it; others stop lower).
 ---   units: string = "m" — "m" world metres, "px" picture pixels through ref.calibrate.
----   band: number = (y1 - y0) / 4 (1.2 to 4) — Stratum height in metres.
+---   band: number = (y1 - y0) / 4 (1.2 to 4) — Stratum height in metres. Given, it holds at every height (high strata drop rows instead of thickening), so it sets the strata count of a tall mass too.
 ---   step: number = 0.5 — How far each stratum steps in from the one below, metres on average (0 = sheer sides).
 ---   roughness: number = 0.25 + 0.06 × height (at most 1.2) — How far outline corners push out at random, metres.
 ---   talus: number = 0.18 × height (0.5 to 3; none when step is 0) — Height of the talus apron at the foot, metres (0 = none); it slopes up about 34° from the outline.
 ---   top_vary: number = 0.35 — The share of the top stratum's height the rim may lose around the outline (a wandering skyline).
 ---   seed: integer = 1 — The random stream.
+---   organic_budget: number|false = its share of kit.defaults.organic_budget — Seen facets this mass is fitted to on its own; false keeps full facets.
 ---   group: boolean = true — Group the mass's brushes under its name.
 ---   texture: string = kit.defaults.rock_texture — One texture for every face.
 ---   textures: {floor=, wall=, ceiling=} = kit.defaults.rock_textures — Textures by player-relative role (tops are floor); without it the default rock is one texture on every face.
@@ -1466,7 +1507,7 @@ function kit.landmark(t) end  --- returns landmark
 function kit.opening(t) end  --- returns opening
 --- Builds exactly the plan given (from a reference) through the layout builder: literal zones, doorways, kit ramps/stairs, decks, paths, storeys, blocks; trims, frames, lights; rock elsewhere.
 ---   name: string = trace<n> — Names the plan (tags, group).
----   regions: table[] — Required: {name, poly = {{x, z}...}, kind = room|corridor|yard|pit|deck|ramp|stairs|canyon|cave|path, floor (ramp/stairs: {low, high}), ceiling? or height?, sky?, storey?, climb = {dx, dz} (ramp/stairs uphill), riser?, thickness? (deck), material?|texture?|textures?}. kind = path: path = {{x, z}...} centre line, width|widths, floor|floors per point (a sloped or curved ramp), split into name.1, name.2... A ramp or stairs may have any outline (one sloped floor from floor[1] at its foot to floor[2] along climb); standing on its own its ceiling runs parallel to its floor at its height (an absolute ceiling keeps it flat). Ramps, stairs and decks may lie inside another region; others overlap only as stacked storeys. Organic (detail rock over the traced air; the floor keeps the outline within 0.35 m): kind = "canyon" (open sky, 16 m, rock walls in strata that step back above 0.3 x height by lean? = 1.5 m where no other space is near, overhang?) or "cave" (rock walls with a vault and hanging rock, pillars? = count or points); organic = true on a path or room (a rough tunnel); walls = "rock" or rock_edges = {i...} (edge i runs from point i to i + 1); ground = "organic" (gentle mounds, relief? = 0.5) or "terrain" (kit.ground); boulders = count or {count?, density? (per 100 m²), size?}; rock_detail = true (kit.rock_detail); seed?. Doorways, keep_clear routes and hosted ramps stay clear; rocky regions default to material "rock".
+---   regions: table[] — Required: {name, poly = {{x, z}...}, kind = room|corridor|yard|pit|deck|ramp|stairs|canyon|cave|path, floor (ramp/stairs: {low, high}), ceiling? or height?, sky?, storey?, climb = {dx, dz} (ramp/stairs uphill), riser?, thickness? (deck), material?|texture?|textures?}. kind = path: path = {{x, z}...} centre line, width|widths, floor|floors per point (a sloped or curved ramp), split into name.1, name.2... A ramp or stairs may have any outline (one sloped floor from floor[1] at its foot to floor[2] along climb); standing on its own its ceiling runs parallel to its floor at its height (an absolute ceiling keeps it flat). Ramps, stairs and decks may lie inside another region; others overlap only as stacked storeys. Organic (detail rock over the traced air; the floor keeps the outline within 0.35 m): kind = "canyon" (open sky, 16 m, rock walls in strata that step back above 0.3 x height by lean? = 1.5 m where no other space is near, overhang?) or "cave" (rock walls with a vault and hanging rock, pillars? = count or points); organic = true on a path or room (a rough tunnel); walls = "rock" or rock_edges = {i...} (edge i runs from point i to i + 1); ground = "organic" (gentle mounds, relief? = 0.5) or "terrain" (kit.ground); boulders = count or {count?, density? (per 100 m²), size?}; rock_detail = true (kit.rock_detail); seed?; organic_budget? (seen facets this region's rock is fitted to on its own, or false: full facets). Doorways, keep_clear routes and hosted ramps stay clear; rocky regions default to material "rock".
 ---   keep_clear: {x, z}[][] = none — Routes (polylines in the plan's units, e.g. a cart route) that boulders, mounds and rock formations keep at least 1.75 m clear of.
 ---   seed: integer = 1 — The random stream of the organic rock (each region adds its own seed).
 ---   storeys: table[] = none — {name, floor, ceiling? | height?}: a storey a region joins with storey = name (its floor and ceiling defaults); stacked regions need lower ceiling <= upper floor - 0.25.
@@ -1485,9 +1526,10 @@ function kit.opening(t) end  --- returns opening
 function kit.trace(t) end  --- returns trace
 --- Themes a kit.trace build from its reference shots without moving a wall or floor: per region its textures by role (ref.match_textures picks), lights in the shot's colours (ref.shot_lighting), structural detail (pilasters, beams, pipes, deck railings, opening frames, machinery) and props (a kit.dress theme or stock clutter with counts). Detail brushes and objects only, so the level stays sealed. Returns {name, regions = {name = {textured, lights, accents, details, props, dress}}, lights, objects, brushes, warnings}.
 ---   trace: record — Required: the record kit.trace{...} returned (built).
----   regions: table — Required: {region_name = {floor?, wall?, ceiling?, trim? (textures), texture? (all roles), lighting? (a ref.shot_lighting result), light? {color?, intensity?, fixture?, spacing?, accents?} (a region gets lights and fixtures only when it gives lighting or light), theme? (kit.dress theme for props and fixtures), style? (detail style family), details? {railings, frames, pillars, beams, pipes, machinery}, props? ("theme" or {{class, count}}), density?, seed?, uv? (ppm)}}; "*" applies to every region not listed.
+---   regions: table — Required: {region_name = {floor?, wall?, ceiling?, trim? (textures), texture? (all roles), lighting? (a ref.shot_lighting result), light? {color?, intensity?, fixture?, spacing?, accents?} or false (a region gets lights and fixtures only when it gives lighting or a light table asking for them; light = {fixture = false} alone asks for none, light = false turns lights and accents off), theme? (kit.dress theme for props and fixtures), style? (detail style family), details? {railings, frames, pillars, beams, pipes, machinery}, props? ("theme" or {{class, count}}), density?, seed?, uv? (ppm)}}; "*" applies to every region not listed.
 ---   ambient: {r, g, b}|table = unchanged — The level ambient colour, or a ref.shot_lighting result (its ambient_color).
 ---   fog: {r, g, b}|table = unchanged — The level fog colour, or a ref.shot_lighting result (its fog_color).
+---   sky: table|string = unchanged — The sky to match: a ref.match_sky result, its options ({shot =, crop =} or {shot =, pose =}), a screenshot showing the sky, or a stock sky texture name. Its textures go on the level's sky rooms and show-sky faces, and (without fog) the shot's sky colour on the fog colour.
 ---   uv: number = 64 — Texel density (pixels per metre) for level.uv_align on the retextured brushes (RED's stock 256 px per 4 m); a region's uv wins.
 ---   name: string = dress_trace<n> — Names the dressing (tags, light names).
 function kit.dress_trace(t) end  --- returns dressing

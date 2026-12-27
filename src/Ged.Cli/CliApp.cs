@@ -321,9 +321,9 @@ internal static class CliApp
             throw new UsageException($"{a.RefOptions.Keys.First()} only applies to 'ref'.", verb);
         }
 
-        if (a.DryRun && verb != "run")
+        if (a.DryRun && verb is not ("run" or "package"))
         {
-            throw new UsageException("--dry-run only applies to 'run'.", verb);
+            throw new UsageException("--dry-run only applies to 'run' and 'package'.", verb);
         }
 
         if (a.Budget is not null && verb != "run")
@@ -652,6 +652,55 @@ internal static class CliApp
 
                 break;
 
+            case "dependencies":
+                Max(a, 1);
+                Level(RequireLevel(a, 0));
+                if (a.Kind is { } dependencyKind)
+                {
+                    args["kind"] = dependencyKind;
+                }
+
+                if (a.Status is { } status)
+                {
+                    args["status"] = status.ToLowerInvariant() is "stock" or "custom" or "missing"
+                        ? status.ToLowerInvariant()
+                        : throw new UsageException($"--status needs stock, custom, or missing (got '{status}').", verb);
+                }
+
+                if (a.Limit is int dependencyLimit)
+                {
+                    args["limit"] = (double)dependencyLimit;
+                }
+
+                break;
+
+            case "refresh-assets":
+                Max(a, 0);
+                RequireAttach(a, verb, "makes the running editor re-read its asset folders (a headless command reads them afresh every time)");
+                needsAssets = false;
+                break;
+
+            case "package":
+                Max(a, 1);
+                if (a.Save)
+                {
+                    throw new UsageException("package always saves unsaved changes first: drop --save, and name the packfile with --out <path.vpp>.", verb);
+                }
+
+                Level(RequireLevel(a, 0));
+                Out(a.Out);
+                if (a.Exclude is { } exclude)
+                {
+                    args["exclude"] = exclude;
+                }
+
+                if (a.DryRun)
+                {
+                    args["dryRun"] = true;
+                }
+
+                break;
+
             case "render":
                 Max(a, 1);
                 Level(RequireLevel(a, 0));
@@ -826,10 +875,10 @@ internal static class CliApp
                 throw new UsageException($"Unknown command '{verb}'.", verb: "");
         }
 
-        if (a.Jobs is not null || (a.Limit is not null && verb is not ("query" or "catalog")) || a.Roots.Count > 0 || a.SnapshotPath is not null || a.NoCollapse || a.NoSnapshot || a.NoInstall
+        if (a.Jobs is not null || (a.Limit is not null && verb is not ("query" or "catalog" or "dependencies")) || a.Roots.Count > 0 || a.SnapshotPath is not null || a.NoCollapse || a.NoSnapshot || a.NoInstall
             || a.DebugRender is not null)
         {
-            throw new UsageException("--jobs / --root / --snapshot / --debug-render / --no-collapse / --no-snapshot / --no-install only apply to 'corpus' (--limit also to 'query' and 'catalog').", verb);
+            throw new UsageException("--jobs / --root / --snapshot / --debug-render / --no-collapse / --no-snapshot / --no-install only apply to 'corpus' (--limit also to 'query', 'catalog' and 'dependencies').", verb);
         }
 
         if (a.Promote)
@@ -862,9 +911,9 @@ internal static class CliApp
             throw new UsageException("--what / --name / --tag / --offset only apply to 'query'.", verb);
         }
 
-        if ((a.Kind is not null && verb is not ("query" or "catalog" or "spatial")) || (a.Class is not null && verb is not ("query" or "catalog" or "grade")))
+        if ((a.Kind is not null && verb is not ("query" or "catalog" or "spatial" or "dependencies")) || (a.Class is not null && verb is not ("query" or "catalog" or "grade")))
         {
-            throw new UsageException("--kind / --class only apply to 'query' and 'catalog' (--kind also to 'spatial graph', --class to 'grade').", verb);
+            throw new UsageException("--kind / --class only apply to 'query' and 'catalog' (--kind also to 'spatial graph' and 'dependencies', --class to 'grade').", verb);
         }
 
         if ((a.Filter is not null || a.StockOnly) && verb != "catalog")
@@ -875,6 +924,21 @@ internal static class CliApp
         if (a.Label is not null && verb != "run")
         {
             throw new UsageException("--label only applies to 'run'.", verb);
+        }
+
+        if (a.Status is not null && verb != "dependencies")
+        {
+            throw new UsageException("--status only applies to 'dependencies'.", verb);
+        }
+
+        if (a.Exclude is not null && verb != "package")
+        {
+            throw new UsageException("--exclude only applies to 'package'.", verb);
+        }
+
+        if (a.Open is not null)
+        {
+            throw new UsageException("--open only applies to 'mcp'.", verb);
         }
 
         if (a.Headless || a.ReadOnly || a.AllowWrites.Count > 0 || a.Scratch is not null || a.Tools is not null || a.DenyTools is not null
@@ -1133,6 +1197,16 @@ internal static class CliApp
         if (Opt("--region") is { } region)
         {
             args["region"] = List("--region", region, 6);
+        }
+
+        if (Opt("--margin") is { } margin)
+        {
+            args["margin"] = Number("--margin", margin);
+        }
+
+        if (Opt("--range") is { } range)
+        {
+            args["range"] = List("--range", range, 2);
         }
 
         if (Opt("--mode") is { } mode)
@@ -1498,6 +1572,15 @@ internal static class CliText
                 case "save":
                     Saved(x, o);
                     break;
+                case "dependencies":
+                    Dependencies(x, o);
+                    break;
+                case "refresh-assets":
+                    o.WriteLine(S(x, "note") ?? $"Assets refreshed: {I(x, "added")} file(s) added, {I(x, "removed")} removed.");
+                    break;
+                case "package":
+                    Package(x, o);
+                    break;
                 case "undo":
                 case "redo":
                     Undo(x, o);
@@ -1619,6 +1702,55 @@ internal static class CliText
             {
                 o.WriteLine($"{indent}short:    {string.Join(", ", near.Select(b => Row(b!)))} (each needs {d["min_area_m2"]?.ToJsonString()} m2)");
             }
+        }
+    }
+
+    private static void Dependencies(JsonNode x, TextWriter o)
+    {
+        if (B(x, "available"))
+        {
+            o.WriteLine($"Assets:   {I(x["counts"]!, "stock")} stock, {I(x["counts"]!, "custom")} custom, {I(x["counts"]!, "missing")} missing");
+        }
+
+        foreach (JsonNode? a in x["assets"]?.AsArray() ?? new JsonArray())
+        {
+            o.WriteLine($"  {S(a!, "status"),-8} {S(a!, "name")}  ({S(a!, "kind")}, {I(a!, "references")} use(s){(S(a!, "source") is { } source ? $", {source}" : string.Empty)})");
+        }
+
+        if (B(x, "truncated"))
+        {
+            o.WriteLine($"  ... {I(x, "returned")} of {I(x, "total")} listed (--limit <n>)");
+        }
+
+        if (S(x, "note") is { } note)
+        {
+            o.WriteLine($"Note: {note}");
+        }
+    }
+
+    private static void Package(JsonNode x, TextWriter o)
+    {
+        JsonArray files = x["files"]?.AsArray() ?? new JsonArray();
+        o.WriteLine($"{(B(x, "dryRun") ? "Would pack" : "Packed")} {files.Count} file(s), {x["totalBytes"]!.GetValue<long>() / 1024} KiB: {S(x, "path")}");
+        foreach (JsonNode? file in files)
+        {
+            o.WriteLine($"  {file!.GetValue<string>()}");
+        }
+
+        foreach (JsonNode? d in x["dropped"]?.AsArray() ?? new JsonArray())
+        {
+            o.WriteLine($"  left out: {S(d!, "name")} ({S(d!, "reason")})");
+        }
+
+        o.WriteLine($"Game files not packed: {I(x, "stockSkipped")}");
+        if (x["saved"] is JsonNode saved)
+        {
+            Saved(saved, o);
+        }
+
+        foreach (JsonNode? note in x["notes"]?.AsArray() ?? new JsonArray())
+        {
+            o.WriteLine($"Note: {note!.GetValue<string>()}");
         }
     }
 
@@ -1827,6 +1959,21 @@ internal static class CliText
         if (S(x, "mapping") is { } mapping)
         {
             o.WriteLine($"  {mapping}");
+        }
+
+        if (x["imageWorld"] is JsonNode iw && x["origin"] is JsonArray org)
+        {
+            // The exact framing: what the whole image covers, its top-left corner and the scale, and the margin used.
+            string V3(JsonNode? a) => string.Join(", ", (a as JsonArray ?? new JsonArray()).Select(v => v is JsonValue jv && Number(jv) is double d ? d.ToString("0.####", CultureInfo.InvariantCulture) : "?"));
+            o.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  framing: {S(x, "framedOn")}, margin {D(x, "margin"):0.###}; image covers ({V3(iw["min"])}) to ({V3(iw["max"])}); origin (top-left) ({V3(org)}); {D(x, "worldPerPixel"):0.######} m/px"));
+        }
+
+        if (x["heights"] is JsonNode hz && hz["range"] is JsonArray hr && hr.Count == 2
+            && hr[0] is JsonValue h0 && Number(h0) is double lo && hr[1] is JsonValue h1 && Number(h1) is double hi)
+        {
+            o.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  heights: colour range {lo:0.##} to {hi:0.##} m ({(S(hz, "rangeSource") == "range" ? "fixed by --range" : "from the reachable floor")}; floor {S(hz, "floor")}), {hz["ramps"]?.AsArray().Count ?? 0} ramp(s), {hz["stairs"]?.AsArray().Count ?? 0} stair flight(s), {hz["drops"]?.AsArray().Count ?? 0} drop(s)"));
         }
 
         if (x["notes"] is JsonArray notes)
